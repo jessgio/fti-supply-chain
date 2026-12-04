@@ -288,6 +288,7 @@ function world(): LandedWorld {
         ],
       },
     ],
+    allocations: [],
   };
 }
 
@@ -329,6 +330,79 @@ test("historical shipping is ignored when a payment request exists", () => {
   const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
   assert.equal(cream.batches[0]!.shippingDuplicate, true);
   assert.equal(cream.batches[0]!.shipping.idrPerPiece, 100);
+});
+
+test("a shipment invoice with missing weight names the shipment", () => {
+  const input = world();
+  input.shipments[0]!.lines.forEach((line) => {
+    line.grossWeightKg = null;
+  });
+  input.historicalInvoices[0]!.poId = "fill";
+  const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
+  assert.match(
+    cream.batches[0]!.shipping.label,
+    /Gross weight is missing on shipment SH-1/,
+  );
+  assert.doesNotMatch(cream.batches[0]!.shipping.label, /not logged/);
+});
+
+test("an allocation uses the source line's per-piece cost on every run", () => {
+  const input = world();
+  input.shipments[0]!.lines = [
+    { id: "jar-ship", poLineId: "jar-line", quantity: 15, grossWeightKg: 3 },
+    { id: "cap-ship", poLineId: "cap-line", quantity: 15, grossWeightKg: 3 },
+  ];
+  input.pos.find((po) => po.id === "pack")!.lines.forEach((line) => {
+    line.costQty = 15;
+    line.qtyOrdered = 15;
+    line.receipts = [{ date: "2026-08-01", qty: 15 }];
+  });
+  input.pos.find((po) => po.id === "pack")!.invoiceTotal = 7500;
+  input.pos.find((po) => po.id === "pack")!.payments = [
+    { amount: 7500, currency: "IDR", exchangeRate: null },
+  ];
+  input.historicalInvoices[0]!.amount = 600;
+  input.allocations = [
+    {
+      id: "a1",
+      shipmentItemId: "jar-ship",
+      packagingPoLineId: "jar-line",
+      fgPoLineId: "fill-line",
+      qty: 10,
+    },
+    {
+      id: "a2",
+      shipmentItemId: "cap-ship",
+      packagingPoLineId: "cap-line",
+      fgPoLineId: "fill-line",
+      qty: 10,
+    },
+    {
+      id: "a3",
+      shipmentItemId: "jar-ship",
+      packagingPoLineId: "jar-line",
+      fgPoLineId: "serum-line",
+      qty: 5,
+    },
+    {
+      id: "a4",
+      shipmentItemId: "cap-ship",
+      packagingPoLineId: "cap-line",
+      fgPoLineId: "serum-line",
+      qty: 5,
+    },
+  ];
+
+  const products = buildLandedCosts(input);
+  const cream = products.find((product) => product.skuId === "cream")!;
+  const serum = products.find((product) => product.skuId === "serum")!;
+  const creamCap = cream.batches[0]!.parts.find((part) => part.skuId === "cap")!;
+  const serumCap = serum.batches[0]!.parts.find((part) => part.skuId === "cap")!;
+  assert.equal(creamCap.link, "allocation");
+  assert.equal(serumCap.link, "allocation");
+  assert.equal(creamCap.purchase.idrPerPiece, serumCap.purchase.idrPerPiece);
+  assert.equal(creamCap.shipping.idrPerPiece, serumCap.shipping.idrPerPiece);
+  assert.match(creamCap.linkDetail, /remain as buffer/);
 });
 
 test("weighted average uses each batch's pieces", () => {

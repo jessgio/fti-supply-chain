@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { PageShell } from "@/components/dashboard/page-shell";
+import { PackagingAllocationPanel } from "@/components/landed-cost/packaging-allocation-panel";
 import type {
   BatchCost,
   CostCell,
@@ -28,7 +29,13 @@ function Cell({ cell }: { cell: CostCell }) {
   );
 }
 
-function BatchDetail({ batch }: { batch: BatchCost }) {
+function BatchDetail({
+  batch,
+  onWeightsSaved,
+}: {
+  batch: BatchCost;
+  onWeightsSaved?: () => void;
+}) {
   return (
     <div className="space-y-4 bg-stone-50 px-4 py-4">
       <p className="text-sm text-stone-600">
@@ -80,6 +87,7 @@ function BatchDetail({ batch }: { batch: BatchCost }) {
         </ul>
       ) : null}
       <p className="text-sm text-stone-600">{batch.filling.label}</p>
+      <PackagingAllocationPanel fgPoLineId={batch.id} onWeightsSaved={onWeightsSaved} />
     </div>
   );
 }
@@ -110,6 +118,18 @@ export function LandedCostView() {
       cancelled = true;
     };
   }, []);
+
+  function reloadCosts() {
+    fetch("/api/landed-cost")
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "Failed to load landed cost");
+        setProducts(data.products ?? []);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Failed to load");
+      });
+  }
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -221,7 +241,7 @@ export function LandedCostView() {
                           {openBatch === batch.id ? (
                             <tr className="border-b border-stone-100">
                               <td colSpan={8}>
-                                <BatchDetail batch={batch} />
+                                <BatchDetail batch={batch} onWeightsSaved={reloadCosts} />
                               </td>
                             </tr>
                           ) : null}

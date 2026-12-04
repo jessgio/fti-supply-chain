@@ -14,11 +14,13 @@ import {
 } from "lucide-react";
 import { PageShell } from "@/components/dashboard/page-shell";
 import { PoHoverLink } from "@/components/procurement/po-hover-link";
+import { PackagingAllocationPanel } from "@/components/landed-cost/packaging-allocation-panel";
 import { ShipmentDocumentsPanel } from "@/components/shipments/shipment-documents-panel";
 import { StatusUpdateNotesLink } from "@/components/status-updates/status-update-notes-link";
 import { ShipmentEditDialog } from "@/components/shipments/shipment-edit-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Card,
   CardContent,
@@ -59,6 +61,10 @@ export function ShipmentDetailView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [editingWeights, setEditingWeights] = useState(false);
+  const [weightDraft, setWeightDraft] = useState<Record<string, string>>({});
+  const [savingWeights, setSavingWeights] = useState(false);
+  const [weightError, setWeightError] = useState<string | null>(null);
 
   const loadShipment = useCallback(async () => {
     setLoading(true);
@@ -160,6 +166,21 @@ export function ShipmentDetailView({
             <Receipt className="h-4 w-4" />
             Request payment
           </Link>
+          <Button
+            variant="outline"
+            onClick={() => {
+              const draft: Record<string, string> = {};
+              for (const item of lineItems) {
+                draft[item.id] =
+                  item.gross_weight_kg != null ? String(item.gross_weight_kg) : "";
+              }
+              setWeightDraft(draft);
+              setWeightError(null);
+              setEditingWeights(true);
+            }}
+          >
+            Edit weights
+          </Button>
           {!isClosed && (
             <>
               <Button variant="outline" onClick={() => setEditOpen(true)}>
@@ -253,7 +274,26 @@ export function ShipmentDetailView({
                       <td className="py-2 pr-4 text-stone-600">{item.sku_name ?? "—"}</td>
                       <td className="py-2 pr-4 tabular-nums">{formatNumber(item.quantity)}</td>
                       <td className="py-2 pr-4 tabular-nums">
-                        {item.gross_weight_kg != null ? formatNumber(item.gross_weight_kg) : "—"}
+                        {editingWeights ? (
+                          <Input
+                            className="h-8 w-24"
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="kg"
+                            value={weightDraft[item.id] ?? ""}
+                            onChange={(event) =>
+                              setWeightDraft((prev) => ({
+                                ...prev,
+                                [item.id]: event.target.value,
+                              }))
+                            }
+                          />
+                        ) : item.gross_weight_kg != null ? (
+                          formatNumber(item.gross_weight_kg)
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td className="py-2 pr-4 tabular-nums text-stone-500">
                         {formatNumber(item.qty_ordered)}
@@ -264,6 +304,63 @@ export function ShipmentDetailView({
               </table>
             </div>
           )}
+          {editingWeights ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                disabled={savingWeights}
+                onClick={() => {
+                  void (async () => {
+                    setSavingWeights(true);
+                    setWeightError(null);
+                    try {
+                      const res = await fetch(`/api/shipments/${shipment.id}/weights`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          weights: lineItems.map((item) => ({
+                            shipment_item_id: item.id,
+                            gross_weight_kg: (weightDraft[item.id] ?? "").trim()
+                              ? Number(weightDraft[item.id])
+                              : null,
+                          })),
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!res.ok) throw new Error(data.error ?? "Could not save weights");
+                      setShipment(data.shipment);
+                      setEditingWeights(false);
+                    } catch (err) {
+                      setWeightError(err instanceof Error ? err.message : "Could not save weights");
+                    } finally {
+                      setSavingWeights(false);
+                    }
+                  })();
+                }}
+              >
+                Save weights
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setEditingWeights(false)}>
+                Cancel
+              </Button>
+              <span className="text-sm text-stone-500">
+                Only gross weight changes. Quantities and receipts stay as they are.
+              </span>
+            </div>
+          ) : null}
+          {weightError ? <p className="mt-2 text-sm text-rose-700">{weightError}</p> : null}
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Send packaging to runs</CardTitle>
+          <CardDescription>
+            Split packaging on this shipment across manufacturer orders. The rest stays buffer.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <PackagingAllocationPanel shipmentId={shipment.id} />
         </CardContent>
       </Card>
 
