@@ -52,7 +52,7 @@ export interface ShippingLineInput {
 }
 
 export interface ShippingAllocation {
-  source: "payment_request" | "historical_invoice" | "none";
+  source: "payment_request" | "historical_invoice" | "no_charge" | "none";
   duplicate: boolean;
   /** Null when the bill cannot be split. */
   lineIdr: Record<string, number | null>;
@@ -508,6 +508,8 @@ export interface HistoricalShippingInvoice {
 export interface LandedShipment {
   id: string;
   number: string;
+  /** Sea and air carry import freight. Local manufacturer delivery is free unless a bill is logged. */
+  shipmentType?: "sea" | "air" | "local";
   deliveryDate: string;
   /** Shipping payment requests. Tax requests are omitted by the caller. */
   paymentRequests: Array<{
@@ -651,10 +653,10 @@ function shipmentLineId(line: LandedShipmentLine): string {
 
 function nameShippingGap(gap: string, shipmentNumber: string): string {
   if (gap.startsWith("Gross weight")) {
-    return `Gross weight is missing on shipment ${shipmentNumber}, so its shipping bill was not split.`;
+    return `Gross weight is missing on ${shipmentNumber}.`;
   }
   if (gap === "Shipping invoice not logged.") {
-    return `Shipping invoice not logged for shipment ${shipmentNumber}.`;
+    return `Shipping invoice not logged for ${shipmentNumber}.`;
   }
   if (gap === "Shipment has no pieces.") {
     return `Shipment ${shipmentNumber} has no pieces to split a shipping bill across.`;
@@ -780,6 +782,7 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
       continue;
     }
 
+    const localDelivery = shipment.shipmentType === "local";
     for (const line of shipment.lines) {
       resolved.push({
         shipmentId: shipment.id,
@@ -789,10 +792,10 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
         skuId: lineSku.get(line.poLineId) ?? "",
         quantity: line.quantity,
         deliveryDate: shipment.deliveryDate,
-        shippingIdr: null,
+        shippingIdr: localDelivery ? 0 : null,
         gap: null,
         duplicate: false,
-        source: "none",
+        source: localDelivery ? "no_charge" : "none",
       });
     }
   }
@@ -806,7 +809,7 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
       if (linePo.get(line.poLineId) !== poId) return false;
       if (shipmentHasPayment.has(line.shipmentId)) return false;
       if (shipmentHasManual.has(line.shipmentId)) return false;
-      return line.source === "none";
+      return line.source === "none" || line.source === "no_charge";
     });
     const blocked = resolved.some(
       (line) =>
@@ -849,6 +852,7 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
         line.shippingIdr = null;
         continue;
       }
+      if (!(idr > 0)) continue;
       const key = `${line.shipmentId}:${line.poLineId}`;
       line.source = "historical_invoice";
       line.gap = allocation?.gap ?? null;
@@ -887,6 +891,14 @@ function averageShipping(
       gap: "No shipment of this part on or before this run.",
       duplicate: false,
       label: "No shipment of this part on or before this run.",
+    };
+  }
+  if (relevant.every((line) => line.source === "no_charge")) {
+    return {
+      perPiece: 0,
+      gap: null,
+      duplicate: false,
+      label: "No shipping charge.",
     };
   }
   const blocked = relevant.find((line) => line.gap || line.shippingIdr == null);

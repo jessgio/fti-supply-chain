@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { PageShell } from "@/components/dashboard/page-shell";
+import { RecordCombobox } from "@/components/search/record-combobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PO_CURRENCIES } from "@/lib/procurement/currencies";
@@ -145,33 +146,29 @@ export function ShippingInvoicesManager() {
       >
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Shipment</span>
-          <select
-            className="w-full rounded-lg border border-stone-300 px-3 py-2"
+          <RecordCombobox
+            options={shipments.map((shipment) => ({
+              id: shipment.id,
+              label: shipment.shipment_number ?? shipment.id,
+            }))}
             value={form.shipment_id}
-            onChange={(event) => setForm({ ...form, shipment_id: event.target.value })}
-          >
-            <option value="">None</option>
-            {shipments.map((shipment) => (
-              <option key={shipment.id} value={shipment.id}>
-                {shipment.shipment_number}
-              </option>
-            ))}
-          </select>
+            onChange={(shipmentId) => setForm({ ...form, shipment_id: shipmentId })}
+            placeholder="Paste a shipment number"
+            emptyLabel="No shipment"
+          />
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Purchase order</span>
-          <select
-            className="w-full rounded-lg border border-stone-300 px-3 py-2"
+          <RecordCombobox
+            options={purchaseOrders.map((po) => ({
+              id: po.id,
+              label: po.po_number ?? po.id,
+            }))}
             value={form.po_id}
-            onChange={(event) => setForm({ ...form, po_id: event.target.value })}
-          >
-            <option value="">None</option>
-            {purchaseOrders.map((po) => (
-              <option key={po.id} value={po.id}>
-                {po.po_number}
-              </option>
-            ))}
-          </select>
+            onChange={(poId) => setForm({ ...form, po_id: poId })}
+            placeholder="Paste a PO number"
+            emptyLabel="No purchase order"
+          />
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Invoice number</span>

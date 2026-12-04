@@ -332,6 +332,17 @@ test("historical shipping is ignored when a payment request exists", () => {
   assert.equal(cream.batches[0]!.shipping.idrPerPiece, 100);
 });
 
+test("a local delivery has no shipping charge unless a bill is logged", () => {
+  const input = world();
+  input.shipments[0]!.shipmentType = "local";
+  input.shipments[0]!.number = "SH-LOC-KBE-20260806-001";
+  input.historicalInvoices = [];
+  const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
+  assert.equal(cream.batches[0]!.shipping.idrPerPiece, 0);
+  assert.match(cream.batches[0]!.shipping.label, /No shipping charge/);
+  assert.doesNotMatch(cream.batches[0]!.shipping.label, /not logged/);
+});
+
 test("a shipment invoice with missing weight names the shipment", () => {
   const input = world();
   input.shipments[0]!.lines.forEach((line) => {
@@ -341,7 +352,7 @@ test("a shipment invoice with missing weight names the shipment", () => {
   const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
   assert.match(
     cream.batches[0]!.shipping.label,
-    /Gross weight is missing on shipment SH-1/,
+    /Gross weight is missing on SH-1/,
   );
   assert.doesNotMatch(cream.batches[0]!.shipping.label, /not logged/);
 });

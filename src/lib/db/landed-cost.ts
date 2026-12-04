@@ -82,7 +82,7 @@ export async function loadLandedCosts(
       fetchAll(
         supabase,
         "shipments",
-        "id, shipment_number, expected_delivery_date, shipment_items(id, po_line_id, quantity, gross_weight_kg), shipment_lark_submissions(invoice_kind, submitted_amount, submitted_currency, exchange_rate, lark_approval_status)",
+        "id, shipment_number, shipment_type, expected_delivery_date, shipment_items(id, po_line_id, quantity, gross_weight_kg), shipment_lark_submissions(invoice_kind, submitted_amount, submitted_currency, exchange_rate, lark_approval_status)",
         "shipment_number",
       ),
       fetchAll(
@@ -202,6 +202,10 @@ export async function loadLandedCosts(
     shipments: shipmentRows.map((row) => ({
       id: String(row.id),
       number: String(row.shipment_number ?? ""),
+      shipmentType:
+        row.shipment_type === "local" || row.shipment_type === "air" || row.shipment_type === "sea"
+          ? row.shipment_type
+          : "sea",
       deliveryDate: String(row.expected_delivery_date ?? ""),
       paymentRequests: ((row.shipment_lark_submissions as Record<string, unknown>[] | null) ?? [])
         .filter((submission) => {
