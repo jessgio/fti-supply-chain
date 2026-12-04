@@ -22,6 +22,7 @@ const SUBMISSION_SELECT = `
   lark_expense_category,
   submitted_amount,
   submitted_currency,
+  exchange_rate,
   plan_rows,
   submitted_at,
   suppliers ( name )
@@ -39,6 +40,7 @@ type SubmissionRow = {
   lark_expense_category: string | null;
   submitted_amount: number | null;
   submitted_currency: string | null;
+  exchange_rate?: number | null;
   plan_rows: ShipmentLarkSubmission["plan_rows"];
   submitted_at: string;
   suppliers: { name: string } | { name: string }[] | null;
@@ -66,6 +68,7 @@ function mapSubmission(row: SubmissionRow): ShipmentLarkSubmission {
     submitted_amount:
       row.submitted_amount == null ? null : Number(row.submitted_amount),
     submitted_currency: row.submitted_currency,
+    exchange_rate: row.exchange_rate == null ? null : Number(row.exchange_rate),
     plan_rows: row.plan_rows,
     submitted_at: row.submitted_at,
   };
@@ -98,6 +101,7 @@ export async function insertShipmentLarkSubmission(
     lark_expense_category: string | null;
     submitted_amount: number | null;
     submitted_currency: string | null;
+    exchange_rate?: number | null;
     plan_rows: ShipmentLarkSubmission["plan_rows"];
     submitted_at: string;
   },
@@ -115,6 +119,7 @@ export async function insertShipmentLarkSubmission(
       lark_expense_category: input.lark_expense_category,
       submitted_amount: input.submitted_amount,
       submitted_currency: input.submitted_currency,
+      exchange_rate: input.exchange_rate ?? null,
       plan_rows: input.plan_rows,
       submitted_at: input.submitted_at,
     })

@@ -96,6 +96,9 @@ export async function PATCH(
       tax_pct?: number;
       pph_pct?: number;
       other_charges?: number;
+      surveyor_amount?: number | null;
+      surveyor_currency?: string | null;
+      surveyor_exchange_rate?: number | null;
       currency?: string;
       notes?: string | null;
       lines?: UpdatePoLineInput[];
@@ -166,6 +169,37 @@ export async function PATCH(
     }
     if (body?.other_charges !== undefined) {
       input.other_charges = Number(body.other_charges);
+    }
+    if (body?.surveyor_amount !== undefined) {
+      const amount =
+        body.surveyor_amount == null || body.surveyor_amount === ""
+          ? null
+          : Number(body.surveyor_amount);
+      if (amount != null && (!Number.isFinite(amount) || amount < 0)) {
+        return NextResponse.json(
+          { error: "Surveyor amount must be zero or more." },
+          { status: 400 },
+        );
+      }
+      input.surveyor_amount = amount;
+    }
+    if (body?.surveyor_currency !== undefined) {
+      input.surveyor_currency = body.surveyor_currency
+        ? String(body.surveyor_currency)
+        : null;
+    }
+    if (body?.surveyor_exchange_rate !== undefined) {
+      const rate =
+        body.surveyor_exchange_rate == null || body.surveyor_exchange_rate === ""
+          ? null
+          : Number(body.surveyor_exchange_rate);
+      if (rate != null && (!Number.isFinite(rate) || rate <= 0)) {
+        return NextResponse.json(
+          { error: "Surveyor exchange rate must be greater than zero." },
+          { status: 400 },
+        );
+      }
+      input.surveyor_exchange_rate = rate;
     }
     if (body?.currency !== undefined) {
       input.currency = String(body.currency);

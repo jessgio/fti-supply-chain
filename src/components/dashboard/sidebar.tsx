@@ -92,6 +92,11 @@ const links: NavItem[] = [
         activePrefixes: ["/dashboard/payments", "/dashboard/shipment-payments"],
       },
       {
+        href: "/dashboard/landed-cost",
+        label: "Landed cost",
+        roles: SUPPLY_CHAIN,
+      },
+      {
         href: "/dashboard/status-updates",
         label: "Status updates",
         roles: SUPPLY_CHAIN,
@@ -107,6 +112,11 @@ const links: NavItem[] = [
       {
         href: "/dashboard/inbound",
         label: "Inbound receives",
+        roles: SUPPLY_CHAIN,
+      },
+      {
+        href: "/dashboard/shipping-invoices",
+        label: "Shipping invoices",
         roles: SUPPLY_CHAIN,
       },
       {

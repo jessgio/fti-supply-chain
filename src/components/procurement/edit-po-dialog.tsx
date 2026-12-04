@@ -92,6 +92,15 @@ export function EditPoDialog({
   const [otherCharges, setOtherCharges] = useState(
     po.other_charges ? String(po.other_charges) : "",
   );
+  const [surveyorAmount, setSurveyorAmount] = useState(
+    po.surveyor_amount ? String(po.surveyor_amount) : "",
+  );
+  const [surveyorCurrency, setSurveyorCurrency] = useState(
+    po.surveyor_currency || po.currency || "IDR",
+  );
+  const [surveyorRate, setSurveyorRate] = useState(
+    po.surveyor_exchange_rate ? String(po.surveyor_exchange_rate) : "",
+  );
   const [currency, setCurrency] = useState(po.currency ?? DEFAULT_PO_CURRENCY);
   const [notes, setNotes] = useState(po.notes ?? "");
   const [lines, setLines] = useState<DraftLine[]>(
@@ -247,6 +256,12 @@ export function EditPoDialog({
         payload.tax_pct = taxPct !== "" ? Number(taxPct) : DEFAULT_PO_TAX_PCT;
         payload.pph_pct = pphPct !== "" ? Number(pphPct) : 0;
         payload.other_charges = otherCharges ? Number(otherCharges) : 0;
+        payload.surveyor_amount = surveyorAmount ? Number(surveyorAmount) : null;
+        payload.surveyor_currency = surveyorAmount ? surveyorCurrency : null;
+        payload.surveyor_exchange_rate =
+          surveyorAmount && surveyorCurrency !== "IDR" && surveyorRate
+            ? Number(surveyorRate)
+            : null;
         payload.currency = currency;
         payload.notes = notes || null;
         payload.lines = cleanLines;
@@ -442,6 +457,37 @@ export function EditPoDialog({
                   onChange={(e) => setOtherCharges(e.target.value)}
                 />
               </label>
+              <label className="space-y-1">
+                <span className="text-sm font-medium text-stone-700">Surveyor</span>
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="0"
+                  value={surveyorAmount}
+                  onChange={(e) => setSurveyorAmount(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-sm font-medium text-stone-700">Surveyor currency</span>
+                <Input
+                  value={surveyorCurrency}
+                  onChange={(e) => setSurveyorCurrency(e.target.value.toUpperCase())}
+                />
+              </label>
+              {surveyorCurrency !== "IDR" ? (
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-stone-700">
+                    Surveyor rupiah rate
+                  </span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={surveyorRate}
+                    onChange={(e) => setSurveyorRate(e.target.value)}
+                  />
+                </label>
+              ) : null}
             </div>
 
             <div className="space-y-2">

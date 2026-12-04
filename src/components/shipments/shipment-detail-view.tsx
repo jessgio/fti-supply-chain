@@ -241,6 +241,7 @@ export function ShipmentDetailView({
                     <th className="py-2 pr-4 font-medium text-stone-500">SKU</th>
                     <th className="py-2 pr-4 font-medium text-stone-500">Name</th>
                     <th className="py-2 pr-4 font-medium text-stone-500">Ship qty</th>
+                    <th className="py-2 pr-4 font-medium text-stone-500">Gross kg</th>
                     <th className="py-2 pr-4 font-medium text-stone-500">Ordered</th>
                   </tr>
                 </thead>
@@ -251,6 +252,9 @@ export function ShipmentDetailView({
                       <td className="py-2 pr-4 font-medium">{item.sku_code}</td>
                       <td className="py-2 pr-4 text-stone-600">{item.sku_name ?? "—"}</td>
                       <td className="py-2 pr-4 tabular-nums">{formatNumber(item.quantity)}</td>
+                      <td className="py-2 pr-4 tabular-nums">
+                        {item.gross_weight_kg != null ? formatNumber(item.gross_weight_kg) : "—"}
+                      </td>
                       <td className="py-2 pr-4 tabular-nums text-stone-500">
                         {formatNumber(item.qty_ordered)}
                       </td>

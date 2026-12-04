@@ -598,6 +598,8 @@ export interface PurchaseOrderLarkSubmission {
   /** Total amount filed on this AP Form; frozen after submit/link. */
   submitted_amount: number | null;
   submitted_currency: string | null;
+  /** Rupiah per unit of submitted_currency. Unused when the payment is IDR. */
+  exchange_rate?: number | null;
   /** Snapshot of plan rows sent to Lark. */
   plan_rows: Array<{
     dateYmd: string;
@@ -623,6 +625,7 @@ export interface ShipmentLarkSubmission {
   lark_expense_category: string | null;
   submitted_amount: number | null;
   submitted_currency: string | null;
+  exchange_rate?: number | null;
   plan_rows: Array<{
     dateYmd: string;
     amount: number;
@@ -671,6 +674,10 @@ export interface PurchaseOrder {
   tax_pct: number;
   pph_pct: number;
   other_charges: number;
+  /** Surveyor fee, kept separate from other charges. Null means none. */
+  surveyor_amount?: number | null;
+  surveyor_currency?: string | null;
+  surveyor_exchange_rate?: number | null;
   currency: string;
   notes: string | null;
   /**
@@ -945,6 +952,8 @@ export interface ShipmentItemRef {
   sku_code: string;
   sku_name: string | null;
   quantity: number;
+  /** Total gross weight of this shipment line, in kilograms. */
+  gross_weight_kg?: number | null;
   qty_ordered: number;
   /** Qty already received against this shipment (open-inbound list only). */
   qty_previously_received?: number;

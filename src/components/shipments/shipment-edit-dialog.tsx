@@ -64,6 +64,7 @@ export function ShipmentEditDialog({
   const [shipmentNumber, setShipmentNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [lineQtys, setLineQtys] = useState<Record<string, number>>({});
+  const [lineWeights, setLineWeights] = useState<Record<string, string>>({});
   const [requiredDocuments, setRequiredDocuments] = useState<
     ShipmentDocumentType[]
   >([]);
@@ -92,12 +93,16 @@ export function ShipmentEditDialog({
       setSelectedPoIds(poIds);
 
       const qtys: Record<string, number> = {};
+      const weights: Record<string, string> = {};
       for (const po of s.purchase_orders ?? []) {
         for (const item of po.items ?? []) {
           qtys[item.po_line_id] = item.quantity;
+          weights[item.po_line_id] =
+            item.gross_weight_kg != null ? String(item.gross_weight_kg) : "";
         }
       }
       setLineQtys(qtys);
+      setLineWeights(weights);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load");
     } finally {
@@ -225,6 +230,9 @@ export function ShipmentEditDialog({
         .map((a) => ({
           po_line_id: a.po_line_id,
           quantity: lineQtys[a.po_line_id],
+          gross_weight_kg: lineWeights[a.po_line_id]
+            ? Number(lineWeights[a.po_line_id])
+            : null,
         }));
 
       const res = await fetch(`/api/shipments/${shipmentId}`, {
@@ -473,6 +481,7 @@ export function ShipmentEditDialog({
                           <th className="px-3 py-2 font-medium text-stone-500">SKU</th>
                           <th className="px-3 py-2 font-medium text-stone-500">Available</th>
                           <th className="px-3 py-2 font-medium text-stone-500">Ship qty</th>
+                          <th className="px-3 py-2 font-medium text-stone-500">Gross kg</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -494,6 +503,22 @@ export function ShipmentEditDialog({
                                   setLineQtys((prev) => ({
                                     ...prev,
                                     [a.po_line_id]: Number(e.target.value),
+                                  }))
+                                }
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              <Input
+                                type="number"
+                                min={0}
+                                step="any"
+                                className="h-8 w-24"
+                                placeholder="kg"
+                                value={lineWeights[a.po_line_id] ?? ""}
+                                onChange={(e) =>
+                                  setLineWeights((prev) => ({
+                                    ...prev,
+                                    [a.po_line_id]: e.target.value,
                                   }))
                                 }
                               />
