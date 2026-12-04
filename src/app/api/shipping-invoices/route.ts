@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireSupplyChainAccess, requireWriteRole } from "@/lib/auth";
 import {
   createShippingInvoice,
+  listShipmentPoLinks,
   listShippingInvoices,
   parseShippingAmount,
 } from "@/lib/db/shipping-invoices";
@@ -57,10 +58,11 @@ export async function GET() {
     const denied = await requireSupplyChainAccess();
     if (denied) return denied;
     const supabase = createAdminClient();
-    const [invoices, shipments, purchaseOrders] = await Promise.all([
+    const [invoices, shipments, purchaseOrders, links] = await Promise.all([
       listShippingInvoices(supabase),
       supabase.from("shipments").select("id, shipment_number").order("shipment_number"),
       supabase.from("purchase_orders").select("id, po_number").order("po_number"),
+      listShipmentPoLinks(supabase),
     ]);
     if (shipments.error) throw shipments.error;
     if (purchaseOrders.error) throw purchaseOrders.error;
@@ -68,6 +70,7 @@ export async function GET() {
       invoices,
       shipments: shipments.data ?? [],
       purchaseOrders: purchaseOrders.data ?? [],
+      links,
     });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });

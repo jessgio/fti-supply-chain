@@ -19,9 +19,14 @@ export function comboboxText(state: ComboboxState, options: RecordOption[]): str
 export function comboboxResults(
   state: ComboboxState,
   options: RecordOption[],
+  preferredIds?: string[],
 ): RecordOption[] {
   const query = state.query?.trim() ?? "";
-  if (!query) return options;
+  if (!query) {
+    if (!preferredIds) return options;
+    const preferred = new Set(preferredIds);
+    return options.filter((option) => preferred.has(option.id));
+  }
   return options.filter((option) => recordMatches(option, query));
 }
 

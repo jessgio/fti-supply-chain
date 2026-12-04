@@ -21,6 +21,7 @@ export function RecordCombobox({
   placeholder,
   emptyLabel = "None",
   allowEmpty = true,
+  preferredIds,
 }: {
   options: RecordOption[];
   value: string;
@@ -28,6 +29,8 @@ export function RecordCombobox({
   placeholder: string;
   emptyLabel?: string;
   allowEmpty?: boolean;
+  /** When set, an empty field lists only these records. Typing still searches every option. */
+  preferredIds?: string[];
 }) {
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -44,7 +47,7 @@ export function RecordCombobox({
   }
 
   const text = comboboxText(state, options);
-  const results = comboboxResults(state, options);
+  const results = comboboxResults(state, options, preferredIds);
   const noMatch =
     state.query != null &&
     state.query.trim().length > 0 &&
