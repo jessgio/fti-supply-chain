@@ -18,10 +18,12 @@ export function PackagingAllocationPanel({
   shipmentId,
   fgPoLineId,
   onWeightsSaved,
+  onChanged,
 }: {
   shipmentId?: string;
   fgPoLineId?: string;
   onWeightsSaved?: () => void;
+  onChanged?: () => void;
 }) {
   const [allocations, setAllocations] = useState<AllocationView[]>([]);
   const [sources, setSources] = useState<AllocationSource[]>([]);
@@ -112,6 +114,7 @@ export function PackagingAllocationPanel({
       }
       await load();
       onWeightsSaved?.();
+      onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save weights");
     } finally {
@@ -145,6 +148,7 @@ export function PackagingAllocationPanel({
     await load().catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Failed to reload");
     });
+    onChanged?.();
   }
 
   async function saveQty(id: string) {
@@ -160,6 +164,7 @@ export function PackagingAllocationPanel({
       return;
     }
     await load();
+    onChanged?.();
   }
 
   async function remove(id: string) {
@@ -171,6 +176,7 @@ export function PackagingAllocationPanel({
       return;
     }
     await load();
+    onChanged?.();
   }
 
   return (
@@ -275,7 +281,7 @@ export function PackagingAllocationPanel({
         </table>
       </div>
       <div className="grid gap-2 sm:grid-cols-4">
-        <label className="block text-sm sm:col-span-2">
+        <div className="block text-sm sm:col-span-2">
           <span className="mb-1 block text-stone-600">Packaging line</span>
           <RecordCombobox
             options={sources.map((source) => ({
@@ -288,9 +294,9 @@ export function PackagingAllocationPanel({
             emptyLabel="Choose a line"
             allowEmpty={false}
           />
-        </label>
+        </div>
         {fgPoLineId ? null : (
-          <label className="block text-sm">
+          <div className="block text-sm">
             <span className="mb-1 block text-stone-600">Manufacturing run</span>
             <RecordCombobox
               options={batches.map((batch) => ({
@@ -303,7 +309,7 @@ export function PackagingAllocationPanel({
               emptyLabel="Choose a run"
               allowEmpty={false}
             />
-          </label>
+          </div>
         )}
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Pieces</span>

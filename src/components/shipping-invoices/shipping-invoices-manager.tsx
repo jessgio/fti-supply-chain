@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageShell } from "@/components/dashboard/page-shell";
 import { RecordCombobox } from "@/components/search/record-combobox";
+import {
+  RecordDrawer,
+  type DrawerRecord,
+} from "@/components/shipping-invoices/record-drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PO_CURRENCIES } from "@/lib/procurement/currencies";
@@ -26,8 +30,9 @@ const EMPTY = {
   notes: "",
 };
 
-export function ShippingInvoicesManager() {
+export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
   const [invoices, setInvoices] = useState<ShippingInvoice[]>([]);
+  const [drawer, setDrawer] = useState<DrawerRecord | null>(null);
   const [shipments, setShipments] = useState<Option[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<Option[]>([]);
   const [form, setForm] = useState(EMPTY);
@@ -144,32 +149,57 @@ export function ShippingInvoicesManager() {
           void save();
         }}
       >
-        <label className="block text-sm">
-          <span className="mb-1 block text-stone-600">Shipment</span>
+        <div className="block text-sm">
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-stone-600">Shipment</span>
+            {form.shipment_id ? (
+              <button
+                type="button"
+                className="text-emerald-800 underline"
+                onClick={() => setDrawer({ kind: "shipment", id: form.shipment_id })}
+              >
+                {shipments.find((shipment) => shipment.id === form.shipment_id)?.shipment_number ??
+                  "Open shipment"}
+              </button>
+            ) : null}
+          </div>
           <RecordCombobox
             options={shipments.map((shipment) => ({
               id: shipment.id,
               label: shipment.shipment_number ?? shipment.id,
             }))}
             value={form.shipment_id}
-            onChange={(shipmentId) => setForm({ ...form, shipment_id: shipmentId })}
+            onChange={(shipmentId) =>
+              setForm((current) => ({ ...current, shipment_id: shipmentId }))
+            }
             placeholder="Paste a shipment number"
             emptyLabel="No shipment"
           />
-        </label>
-        <label className="block text-sm">
-          <span className="mb-1 block text-stone-600">Purchase order</span>
+        </div>
+        <div className="block text-sm">
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-stone-600">Purchase order</span>
+            {form.po_id ? (
+              <button
+                type="button"
+                className="text-emerald-800 underline"
+                onClick={() => setDrawer({ kind: "purchase_order", id: form.po_id })}
+              >
+                {purchaseOrders.find((po) => po.id === form.po_id)?.po_number ?? "Open purchase order"}
+              </button>
+            ) : null}
+          </div>
           <RecordCombobox
             options={purchaseOrders.map((po) => ({
               id: po.id,
               label: po.po_number ?? po.id,
             }))}
             value={form.po_id}
-            onChange={(poId) => setForm({ ...form, po_id: poId })}
+            onChange={(poId) => setForm((current) => ({ ...current, po_id: poId }))}
             placeholder="Paste a PO number"
             emptyLabel="No purchase order"
           />
-        </label>
+        </div>
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Invoice number</span>
           <Input
@@ -301,11 +331,27 @@ export function ShippingInvoicesManager() {
                 <td className="px-3 py-2">{invoice.invoice_date}</td>
                 <td className="px-3 py-2">{invoice.vendor_name}</td>
                 <td className="px-3 py-2">
-                  {shipments.find((shipment) => shipment.id === invoice.shipment_id)
-                    ?.shipment_number ?? "—"}
+                  <RecordButton
+                    label={
+                      shipments.find((shipment) => shipment.id === invoice.shipment_id)
+                        ?.shipment_number
+                    }
+                    onClick={
+                      invoice.shipment_id
+                        ? () => setDrawer({ kind: "shipment", id: invoice.shipment_id! })
+                        : null
+                    }
+                  />
                 </td>
                 <td className="px-3 py-2">
-                  {purchaseOrders.find((po) => po.id === invoice.po_id)?.po_number ?? "—"}
+                  <RecordButton
+                    label={purchaseOrders.find((po) => po.id === invoice.po_id)?.po_number}
+                    onClick={
+                      invoice.po_id
+                        ? () => setDrawer({ kind: "purchase_order", id: invoice.po_id! })
+                        : null
+                    }
+                  />
                 </td>
                 <td className="px-3 py-2 tabular-nums">
                   {invoice.amount} {invoice.currency}
@@ -331,6 +377,29 @@ export function ShippingInvoicesManager() {
           </tbody>
         </table>
       </div>
+      <RecordDrawer
+        target={drawer}
+        invoices={invoices}
+        canWrite={canWrite}
+        onClose={() => setDrawer(null)}
+        onOpen={setDrawer}
+        onSaved={() => void load()}
+      />
     </PageShell>
+  );
+}
+
+function RecordButton({
+  label,
+  onClick,
+}: {
+  label: string | null | undefined;
+  onClick: (() => void) | null;
+}) {
+  if (!label || !onClick) return "—";
+  return (
+    <button type="button" className="text-left text-emerald-800 underline" onClick={onClick}>
+      {label}
+    </button>
   );
 }
