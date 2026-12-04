@@ -32,6 +32,11 @@ export function canManageLarkUsers(role: UserRole | null | undefined): boolean {
   return role === "admin";
 }
 
+/** Admin and supply chain may edit shipments, purchase orders, and invoices. */
+export function isSupplyChainWriter(role: UserRole | null | undefined): boolean {
+  return role != null && WRITE_ROLES.includes(role);
+}
+
 function authConfigured(): boolean {
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
