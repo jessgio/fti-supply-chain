@@ -140,6 +140,7 @@ export function ShipmentApRequestForm({
     isShipping ? "" : TAX_AP_PAYMENT_DETAILS_TEMPLATE,
   );
   const [remarks, setRemarks] = useState(initialRemarks);
+  const [exchangeRate, setExchangeRate] = useState("");
   const [planRows, setPlanRows] = useState<PaymentPlanRow[]>(() =>
     isShipping
       ? [
@@ -336,6 +337,11 @@ export function ShipmentApRequestForm({
       setError("Enter a payment amount greater than zero");
       return;
     }
+    const needsRate = filledPlanRows.some((row) => row.currency !== "IDR");
+    if (needsRate && !(Number(exchangeRate) > 0)) {
+      setError("Enter the rupiah exchange rate for this shipping payment");
+      return;
+    }
 
     setBusy(true);
     setError(null);
@@ -375,6 +381,7 @@ export function ShipmentApRequestForm({
       form.append("supplier", supplier);
       form.append("remarks", remarks);
       form.append("planRows", JSON.stringify(filledPlanRows));
+      if (needsRate) form.append("exchangeRate", exchangeRate);
       form.append("storagePaths", JSON.stringify(storagePaths));
       if (isShipping && selectedSupplierId) {
         form.append("supplierId", selectedSupplierId);
@@ -419,6 +426,7 @@ export function ShipmentApRequestForm({
         body: JSON.stringify({
           referenceNumber: reference,
           invoiceKind,
+          exchangeRate: exchangeRate.trim() ? Number(exchangeRate) : null,
         }),
       });
       const data = (await res.json()) as {
@@ -691,6 +699,17 @@ export function ShipmentApRequestForm({
               you have one.
             </span>
           </label>
+          <label className="mt-3 block text-xs font-medium text-stone-600">
+            Rupiah per unit, if the bill is not in IDR
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={exchangeRate}
+              onChange={(e) => setExchangeRate(e.target.value)}
+              className={fieldClass}
+            />
+          </label>
 
           {error ? (
             <p className="mt-4 text-sm text-red-700" role="alert">
@@ -955,6 +974,19 @@ export function ShipmentApRequestForm({
                           ))}
                         </select>
                       </label>
+                      {row.currency !== "IDR" ? (
+                        <label className="block text-[11px] text-stone-500">
+                          Rupiah per {row.currency}
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={exchangeRate}
+                            onChange={(e) => setExchangeRate(e.target.value)}
+                            className={fieldClass}
+                          />
+                        </label>
+                      ) : null}
                       <label className="block text-[11px] text-stone-500">
                         Remarks
                         {row.amount > 0

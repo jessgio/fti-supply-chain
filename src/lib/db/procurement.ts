@@ -76,6 +76,9 @@ export interface UpdatePoInput {
   tax_pct?: number;
   pph_pct?: number;
   other_charges?: number;
+  surveyor_amount?: number | null;
+  surveyor_currency?: string | null;
+  surveyor_exchange_rate?: number | null;
   currency?: string;
   notes?: string | null;
   pd_project_id?: string | null;
@@ -365,6 +368,9 @@ type PoRow = {
   tax_pct: number;
   pph_pct: number;
   other_charges: number;
+  surveyor_amount?: number | null;
+  surveyor_currency?: string | null;
+  surveyor_exchange_rate?: number | null;
   currency: string;
   notes: string | null;
   lark_instance_code?: string | null;
@@ -554,6 +560,13 @@ function mapPoRow(row: PoRow): PurchaseOrder {
     tax_pct: Number(row.tax_pct ?? 11),
     pph_pct: Number(row.pph_pct ?? 0),
     other_charges: Number(row.other_charges ?? 0),
+    surveyor_amount:
+      row.surveyor_amount == null ? null : Number(row.surveyor_amount),
+    surveyor_currency: row.surveyor_currency ?? null,
+    surveyor_exchange_rate:
+      row.surveyor_exchange_rate == null
+        ? null
+        : Number(row.surveyor_exchange_rate),
     currency: row.currency ?? "IDR",
     notes: row.notes,
     committed_invoice_total:
@@ -599,7 +612,7 @@ const PO_COMMITTED_PAYMENT_COLS =
   "committed_invoice_total, committed_down_payment, committed_balance, committed_payment_terms, payment_amounts_committed_at";
 
 const PO_SELECT =
-  "id, po_number, supplier_id, pd_project_id, status, order_date, expected_date, down_payment_pct, payment_terms, discount_amount, tax_pct, pph_pct, other_charges, currency, notes, " +
+  "id, po_number, supplier_id, pd_project_id, status, order_date, expected_date, down_payment_pct, payment_terms, discount_amount, tax_pct, pph_pct, other_charges, surveyor_amount, surveyor_currency, surveyor_exchange_rate, currency, notes, " +
   PO_LARK_COLS +
   ", " +
   PO_COMMITTED_PAYMENT_COLS +
@@ -609,7 +622,7 @@ const PO_SELECT =
   PO_LARK_SUBMISSIONS_EMBED;
 
 const PO_DETAIL_SELECT =
-  "id, po_number, supplier_id, pd_project_id, status, order_date, expected_date, down_payment_pct, payment_terms, discount_amount, tax_pct, pph_pct, other_charges, currency, notes, " +
+  "id, po_number, supplier_id, pd_project_id, status, order_date, expected_date, down_payment_pct, payment_terms, discount_amount, tax_pct, pph_pct, other_charges, surveyor_amount, surveyor_currency, surveyor_exchange_rate, currency, notes, " +
   PO_LARK_COLS +
   ", " +
   PO_COMMITTED_PAYMENT_COLS +
@@ -775,6 +788,9 @@ export async function updatePurchaseOrder(
       input.tax_pct === undefined &&
       input.pph_pct === undefined &&
       input.other_charges === undefined &&
+      input.surveyor_amount === undefined &&
+      input.surveyor_currency === undefined &&
+      input.surveyor_exchange_rate === undefined &&
       input.currency === undefined &&
       input.lines === undefined;
     if (!notesOnly) {
@@ -822,6 +838,12 @@ export async function updatePurchaseOrder(
   if (input.pph_pct !== undefined) headerPatch.pph_pct = input.pph_pct;
   if (input.other_charges !== undefined)
     headerPatch.other_charges = input.other_charges;
+  if (input.surveyor_amount !== undefined)
+    headerPatch.surveyor_amount = input.surveyor_amount;
+  if (input.surveyor_currency !== undefined)
+    headerPatch.surveyor_currency = input.surveyor_currency;
+  if (input.surveyor_exchange_rate !== undefined)
+    headerPatch.surveyor_exchange_rate = input.surveyor_exchange_rate;
   if (input.currency !== undefined) headerPatch.currency = input.currency;
   if (input.notes !== undefined) headerPatch.notes = input.notes;
   if (input.pd_project_id !== undefined) headerPatch.pd_project_id = input.pd_project_id;

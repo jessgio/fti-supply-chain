@@ -309,6 +309,16 @@ export async function POST(
 
     const submittedAmount = sumPlanRowAmounts(filedPlanRows);
     const submittedCurrency = filedPlanRows[0]?.currency ?? "IDR";
+    const rateRaw = formData.get("exchangeRate");
+    const exchangeRate =
+      typeof rateRaw === "string" && rateRaw.trim() ? Number(rateRaw) : null;
+    const needsRate = filedPlanRows.some((row) => row.currency !== "IDR");
+    if (needsRate && (exchangeRate == null || !Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
+      return NextResponse.json(
+        { error: "Enter the rupiah exchange rate for this payment." },
+        { status: 400 },
+      );
+    }
     const planRowsSnapshot = filedPlanRows.map((row) => ({
       dateYmd: row.dateYmd,
       amount: row.amount,
@@ -344,6 +354,7 @@ export async function POST(
       lark_expense_category: expenseCategory,
       submitted_amount: submittedAmount,
       submitted_currency: submittedCurrency,
+      exchange_rate: needsRate ? exchangeRate : null,
       plan_rows: planRowsSnapshot,
       submitted_at: syncedAt,
     });

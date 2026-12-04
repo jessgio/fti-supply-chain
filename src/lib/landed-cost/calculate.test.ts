@@ -1,0 +1,363 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  allocateShipmentShipping,
+  buildLandedCosts,
+  dnComponent,
+  matchDeliveryNotes,
+  poGoodsCost,
+  type LandedWorld,
+} from "@/lib/landed-cost/calculate";
+
+test("withholding is excluded from purchase cost", () => {
+  const cost = poGoodsCost({
+    currency: "IDR",
+    invoiceTotal: 100,
+    pphAmount: 0,
+    lines: [{ id: "line", costQty: 10, unitCost: 10 }],
+    payments: [
+      { amount: 98, currency: "IDR", exchangeRate: null, taxWithholding: 2 },
+    ],
+  });
+
+  assert.equal(cost.basis, "paid");
+  assert.equal(cost.totalIdr, 98);
+  assert.equal(cost.perPiece.line, 9.8);
+});
+
+test("PPh already removed from the invoice is not removed twice", () => {
+  const cost = poGoodsCost({
+    currency: "IDR",
+    invoiceTotal: 98,
+    pphAmount: 2,
+    lines: [{ id: "line", costQty: 1, unitCost: 100 }],
+    payments: [
+      { amount: 98, currency: "IDR", exchangeRate: null, taxWithholding: 2 },
+    ],
+  });
+
+  assert.equal(cost.basis, "paid");
+  assert.equal(cost.totalIdr, 98);
+});
+
+test("a deposit is scaled up and labeled not fully paid", () => {
+  const cost = poGoodsCost({
+    currency: "CNY",
+    invoiceTotal: 100,
+    pphAmount: 0,
+    lines: [{ id: "line", costQty: 10, unitCost: 10 }],
+    payments: [{ amount: 30, currency: "CNY", exchangeRate: 2500, taxWithholding: 0 }],
+  });
+
+  assert.equal(cost.basis, "not_fully_paid");
+  assert.equal(cost.totalIdr, 250000);
+  assert.equal(cost.perPiece.line, 25000);
+});
+
+test("an unpaid rupiah order uses the order price", () => {
+  const cost = poGoodsCost({
+    currency: "IDR",
+    invoiceTotal: 110,
+    pphAmount: 0,
+    lines: [{ id: "line", costQty: 5, unitCost: 20 }],
+    payments: [],
+  });
+
+  assert.equal(cost.basis, "not_paid");
+  assert.equal(cost.totalIdr, 100);
+});
+
+test("an unpaid foreign order does not invent an exchange rate", () => {
+  const cost = poGoodsCost({
+    currency: "USD",
+    invoiceTotal: 10,
+    pphAmount: 0,
+    lines: [{ id: "line", costQty: 1, unitCost: 10 }],
+    payments: [],
+  });
+
+  assert.equal(cost.basis, "missing_fx");
+  assert.equal(cost.totalIdr, null);
+});
+
+test("shipping uses the payment request and flags a historical duplicate", () => {
+  const split = allocateShipmentShipping({
+    paymentRequestIdr: 100,
+    historicalIdr: 80,
+    lines: [
+      { id: "a", quantity: 1, grossWeightKg: 1 },
+      { id: "b", quantity: 1, grossWeightKg: 3 },
+    ],
+  });
+
+  assert.equal(split.source, "payment_request");
+  assert.equal(split.duplicate, true);
+  assert.equal(split.lineIdr.a, 25);
+  assert.equal(split.lineIdr.b, 75);
+});
+
+test("shipping stays blank when gross weight is missing", () => {
+  const split = allocateShipmentShipping({
+    paymentRequestIdr: null,
+    historicalIdr: 100,
+    lines: [
+      { id: "a", quantity: 5, grossWeightKg: 2 },
+      { id: "b", quantity: 5, grossWeightKg: null },
+    ],
+  });
+
+  assert.equal(split.source, "historical_invoice");
+  assert.equal(split.gap, "Gross weight is missing, so shipping was not split.");
+  assert.equal(split.lineIdr.a, null);
+});
+
+test("a delivery note names the part on that manufacturing run", () => {
+  assert.equal(dnComponent("Illipe pot #Unit Box V2"), "UNIT BOX");
+  const links = matchDeliveryNotes({
+    notes: [
+      {
+        poId: "run",
+        dnNumber: "DN-1",
+        deliveryDate: "2026-08-01",
+        lines: [{ productName: "Papua Red Fruit Plumping Cream 30ml #Jar" }],
+      },
+    ],
+    fgLinesByPo: {
+      run: [{ id: "cream", code: "CREAM", name: "Papua Red Fruit Plumping Cream" }],
+    },
+    bom: [
+      { productSkuId: "cream", packagingSkuId: "jar", qtyPerUnit: 1 },
+      { productSkuId: "cream", packagingSkuId: "pump", qtyPerUnit: 1 },
+    ],
+    parts: {
+      jar: { id: "jar", code: "CREAM-JAR", name: "Plumping Cream - JAR" },
+      pump: { id: "pump", code: "CREAM-PUMP", name: "Plumping Cream - PUMP" },
+    },
+  });
+
+  assert.deepEqual(links.map((link) => link.packagingSkuId), ["jar"]);
+});
+
+function world(): LandedWorld {
+  return {
+    skus: [
+      { id: "cream", code: "CREAM", name: "Cream", isPackaging: false, isExtract: false },
+      { id: "jar", code: "JAR", name: "Cream JAR", isPackaging: true, isExtract: false },
+      { id: "cap", code: "CAP", name: "Shared CAP", isPackaging: true, isExtract: false },
+      { id: "serum", code: "SERUM", name: "Serum", isPackaging: false, isExtract: false },
+      { id: "extract", code: "EXT", name: "Extract", isPackaging: false, isExtract: true },
+      { id: "cap-product", code: "HAT", name: "Cap", isPackaging: false, isExtract: false },
+    ],
+    bom: [
+      { productSkuId: "cream", packagingSkuId: "jar", qtyPerUnit: 1 },
+      { productSkuId: "cream", packagingSkuId: "cap", qtyPerUnit: 1 },
+      { productSkuId: "serum", packagingSkuId: "cap", qtyPerUnit: 1 },
+    ],
+    formulas: [
+      { productSkuId: "cream", extractSkuId: "extract", extractName: "Extract", kgPerUnit: 0.01 },
+    ],
+    pos: [
+      {
+        id: "fill",
+        number: "PO-FILL",
+        supplierName: "Cosmax",
+        currency: "IDR",
+        invoiceTotal: 100000,
+        pphAmount: 0,
+        surveyorAmount: null,
+        surveyorCurrency: null,
+        surveyorExchangeRate: null,
+        payments: [{ amount: 100000, currency: "IDR", exchangeRate: null }],
+        lines: [
+          {
+            id: "fill-line",
+            skuId: "cream",
+            costQty: 10,
+            qtyOrdered: 10,
+            unitCost: 10000,
+            receipts: [{ date: "2026-09-01", qty: 10 }],
+          },
+        ],
+      },
+      {
+        id: "pack",
+        number: "PO-PACK",
+        supplierName: "Packer",
+        currency: "IDR",
+        invoiceTotal: 5000,
+        pphAmount: 0,
+        surveyorAmount: 1000,
+        surveyorCurrency: "IDR",
+        surveyorExchangeRate: null,
+        payments: [{ amount: 5000, currency: "IDR", exchangeRate: null }],
+        lines: [
+          {
+            id: "jar-line",
+            skuId: "jar",
+            costQty: 10,
+            qtyOrdered: 10,
+            unitCost: 200,
+            receipts: [{ date: "2026-08-01", qty: 10 }],
+          },
+          {
+            id: "cap-line",
+            skuId: "cap",
+            costQty: 10,
+            qtyOrdered: 10,
+            unitCost: 300,
+            receipts: [{ date: "2026-08-01", qty: 10 }],
+          },
+        ],
+      },
+      {
+        id: "extract-po",
+        number: "PO-EXT",
+        supplierName: "Extract Co",
+        currency: "IDR",
+        invoiceTotal: 1000,
+        pphAmount: 0,
+        surveyorAmount: null,
+        surveyorCurrency: null,
+        surveyorExchangeRate: null,
+        payments: [{ amount: 1000, currency: "IDR", exchangeRate: null }],
+        lines: [
+          {
+            id: "extract-line",
+            skuId: "extract",
+            costQty: 2,
+            qtyOrdered: 2,
+            unitCost: 500,
+            receipts: [{ date: "2026-07-01", qty: 2 }],
+          },
+        ],
+      },
+      {
+        id: "serum-fill",
+        number: "PO-SERUM",
+        supplierName: "Cosmax",
+        currency: "IDR",
+        invoiceTotal: 20000,
+        pphAmount: 0,
+        surveyorAmount: null,
+        surveyorCurrency: null,
+        surveyorExchangeRate: null,
+        payments: [{ amount: 20000, currency: "IDR", exchangeRate: null }],
+        lines: [
+          {
+            id: "serum-line",
+            skuId: "serum",
+            costQty: 10,
+            qtyOrdered: 10,
+            unitCost: 2000,
+            receipts: [{ date: "2026-09-15", qty: 10 }],
+          },
+        ],
+      },
+    ],
+    shipments: [
+      {
+        id: "ship",
+        number: "SH-1",
+        deliveryDate: "2026-08-15",
+        paymentRequests: [],
+        lines: [
+          { poLineId: "jar-line", quantity: 10, grossWeightKg: 2 },
+          { poLineId: "cap-line", quantity: 10, grossWeightKg: 2 },
+        ],
+      },
+    ],
+    historicalInvoices: [
+      {
+        id: "inv",
+        shipmentId: "ship",
+        poId: null,
+        invoiceNumber: "FWD-1",
+        amount: 400,
+        currency: "IDR",
+        exchangeRate: null,
+      },
+    ],
+    deliveryNotes: [
+      {
+        poId: "fill",
+        dnNumber: "DN-CREAM",
+        deliveryDate: "2026-08-20",
+        lines: [
+          { productName: "Cream #Jar" },
+          { productName: "Cream #Cap" },
+        ],
+      },
+    ],
+  };
+}
+
+test("a filling batch rolls parts, extract, and the filling fee into one piece", () => {
+  const [cream] = buildLandedCosts(world()).filter((product) => product.skuId === "cream");
+  assert.ok(cream);
+  assert.equal(cream.batches.length, 1);
+  const batch = cream.batches[0]!;
+  assert.equal(batch.kind, "filling_run");
+  assert.equal(batch.piecesReceived, 10);
+  assert.equal(batch.filling.idrPerPiece, 10000);
+  assert.equal(batch.extract.idrPerPiece, 5);
+  assert.equal(batch.parts.every((part) => part.link === "delivery_note"), true);
+  assert.equal(batch.surveyor.idrPerPiece, 100);
+  assert.equal(batch.shipping.idrPerPiece, 40);
+  assert.equal(batch.purchase.idrPerPiece, 500);
+  assert.equal(batch.landedPerPiece, 10645);
+  assert.equal(batch.shippingDuplicate, false);
+});
+
+test("a shared part keeps its full per-piece cost on every product", () => {
+  const products = buildLandedCosts(world());
+  const cream = products.find((product) => product.skuId === "cream")!;
+  const serum = products.find((product) => product.skuId === "serum")!;
+  const creamCap = cream.batches[0]!.parts.find((part) => part.skuId === "cap")!;
+  const serumCap = serum.batches[0]!.parts.find((part) => part.skuId === "cap")!;
+  assert.equal(creamCap.purchase.idrPerPiece, 300);
+  assert.equal(serumCap.purchase.idrPerPiece, 300);
+  assert.equal(serumCap.link, "average");
+  assert.match(serumCap.linkDetail, /No delivery note/);
+  assert.match(creamCap.linkDetail, /DN-CREAM/);
+});
+
+test("historical shipping is ignored when a payment request exists", () => {
+  const input = world();
+  input.shipments[0]!.paymentRequests = [
+    { amount: 1000, currency: "IDR", exchangeRate: null },
+  ];
+  const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
+  assert.equal(cream.batches[0]!.shippingDuplicate, true);
+  assert.equal(cream.batches[0]!.shipping.idrPerPiece, 100);
+});
+
+test("weighted average uses each batch's pieces", () => {
+  const input = world();
+  input.pos.push({
+    id: "fill-2",
+    number: "PO-FILL-2",
+    supplierName: "Cosmax",
+    currency: "IDR",
+    invoiceTotal: 200000,
+    pphAmount: 0,
+    surveyorAmount: null,
+    surveyorCurrency: null,
+    surveyorExchangeRate: null,
+    payments: [{ amount: 200000, currency: "IDR", exchangeRate: null }],
+    lines: [
+      {
+        id: "fill-line-2",
+        skuId: "cream",
+        costQty: 10,
+        qtyOrdered: 10,
+        unitCost: 20000,
+        receipts: [{ date: "2026-10-01", qty: 30 }],
+      },
+    ],
+  });
+  const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
+  assert.equal(cream.batches.length, 2);
+  assert.equal(cream.weightedPieces, 40);
+  assert.ok(cream.weightedAveragePerPiece != null);
+  assert.notEqual(cream.batches[0]!.landedPerPiece, cream.batches[1]!.landedPerPiece);
+});

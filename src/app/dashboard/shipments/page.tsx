@@ -184,6 +184,7 @@ function ShipmentsInner() {
   const [shipmentNumber, setShipmentNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [lineQtys, setLineQtys] = useState<Record<string, number>>({});
+  const [lineWeights, setLineWeights] = useState<Record<string, string>>({});
   const [requiredDocuments, setRequiredDocuments] = useState<
     ShipmentDocumentType[]
   >(() => defaultRequiredDocuments("sea"));
@@ -385,6 +386,9 @@ function ShipmentsInner() {
         .map((a) => ({
           po_line_id: a.po_line_id,
           quantity: lineQtys[a.po_line_id],
+          gross_weight_kg: lineWeights[a.po_line_id]
+            ? Number(lineWeights[a.po_line_id])
+            : null,
         }));
 
       const res = await fetch("/api/shipments", {
@@ -888,6 +892,7 @@ function ShipmentsInner() {
                         <th className="px-3 py-2 font-medium text-stone-500">SKU</th>
                         <th className="px-3 py-2 font-medium text-stone-500">Available</th>
                         <th className="px-3 py-2 font-medium text-stone-500">Ship qty</th>
+                        <th className="px-3 py-2 font-medium text-stone-500">Gross kg</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -909,6 +914,22 @@ function ShipmentsInner() {
                                 setLineQtys((prev) => ({
                                   ...prev,
                                   [a.po_line_id]: Number(e.target.value),
+                                }))
+                              }
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <Input
+                              type="number"
+                              min={0}
+                              step="any"
+                              className="h-8 w-24"
+                              placeholder="kg"
+                              value={lineWeights[a.po_line_id] ?? ""}
+                              onChange={(e) =>
+                                setLineWeights((prev) => ({
+                                  ...prev,
+                                  [a.po_line_id]: e.target.value,
                                 }))
                               }
                             />

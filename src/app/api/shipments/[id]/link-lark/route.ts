@@ -35,6 +35,7 @@ export async function POST(
   let body: {
     referenceNumber?: unknown;
     invoiceKind?: unknown;
+    exchangeRate?: unknown;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -221,6 +222,11 @@ export async function POST(
         lark_expense_category: null,
         submitted_amount: fromLark?.amount ?? null,
         submitted_currency: fromLark?.currency ?? null,
+        exchange_rate: (() => {
+          if (body.exchangeRate == null || body.exchangeRate === "") return null;
+          const rate = Number(body.exchangeRate);
+          return Number.isFinite(rate) && rate > 0 ? rate : null;
+        })(),
         plan_rows: planRowsSnapshot,
         submitted_at: syncedAt,
       });

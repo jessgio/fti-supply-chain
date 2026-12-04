@@ -41,7 +41,7 @@ export interface CreateShipmentInput {
   expected_delivery_date?: string;
   notes?: string | null;
   po_ids: string[];
-  items: Array<{ po_line_id: string; quantity: number }>;
+  items: Array<{ po_line_id: string; quantity: number; gross_weight_kg?: number | null }>;
   required_documents?: ShipmentDocumentType[];
   /**
    * When shipping less than remaining PO qty:
@@ -62,7 +62,7 @@ export interface UpdateShipmentInput {
   expected_delivery_date?: string;
   notes?: string | null;
   po_ids?: string[];
-  items?: Array<{ po_line_id: string; quantity: number }>;
+  items?: Array<{ po_line_id: string; quantity: number; gross_weight_kg?: number | null }>;
   required_documents?: ShipmentDocumentType[];
   po_resolution?: PoShortfallResolution | null;
 }
@@ -98,6 +98,7 @@ const SHIPMENT_SELECT = `
     id,
     po_line_id,
     quantity,
+    gross_weight_kg,
     purchase_order_lines (
       id,
       po_id,
@@ -134,6 +135,7 @@ type ShipmentRow = {
     id: string;
     po_line_id: string;
     quantity: number;
+    gross_weight_kg?: number | null;
     purchase_order_lines: {
       id: string;
       po_id: string;
@@ -202,6 +204,8 @@ function mapShipmentRow(row: ShipmentRow): Shipment {
       sku_code: sku?.sku_code ?? "",
       sku_name: sku?.name ?? null,
       quantity: Number(item.quantity),
+      gross_weight_kg:
+        item.gross_weight_kg == null ? null : Number(item.gross_weight_kg),
       qty_ordered: Number(line.qty_ordered),
     });
   }
@@ -674,6 +678,10 @@ export async function createShipment(
     shipment_id: shipment.id,
     po_line_id: item.po_line_id,
     quantity: item.quantity,
+    gross_weight_kg:
+      item.gross_weight_kg != null && item.gross_weight_kg > 0
+        ? item.gross_weight_kg
+        : null,
   }));
   const { error: itemsError } = await supabase
     .from("shipment_items")
@@ -785,6 +793,10 @@ export async function updateShipment(
       shipment_id: id,
       po_line_id: item.po_line_id,
       quantity: item.quantity,
+      gross_weight_kg:
+        item.gross_weight_kg != null && item.gross_weight_kg > 0
+          ? item.gross_weight_kg
+          : null,
     }));
     const { error: itemsError } = await supabase
       .from("shipment_items")
