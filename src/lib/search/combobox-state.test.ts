@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   comboboxBlur,
   comboboxClear,
+  comboboxResults,
   comboboxText,
   comboboxType,
   type ComboboxState,
@@ -64,4 +65,21 @@ test("clearing empties the field and the saved record", () => {
   const cleared = comboboxClear(true, "ship");
   assert.equal(cleared.selectedId, "");
   assert.equal(comboboxText(cleared, shipments), "");
+});
+
+test("an empty field suggests the linked records but a typed number searches every record", () => {
+  const options = [
+    { id: "s1", label: "SH-1" },
+    { id: "s2", label: "SH-2" },
+    { id: "s3", label: "SH-OTHER" },
+  ];
+  assert.deepEqual(
+    comboboxResults(idle(), options, ["s1", "s2"]).map((option) => option.id),
+    ["s1", "s2"],
+  );
+  const typed = comboboxType(idle(), options, "OTHER", true);
+  assert.deepEqual(
+    comboboxResults(typed, options, ["s1", "s2"]).map((option) => option.id),
+    ["s3"],
+  );
 });

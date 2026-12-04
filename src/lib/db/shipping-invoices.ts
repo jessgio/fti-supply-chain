@@ -254,3 +254,40 @@ export async function deleteShippingInvoice(
   const path = (data as { storage_path: string | null }).storage_path;
   if (path) await supabase.storage.from(STORAGE_BUCKET).remove([path]);
 }
+
+export interface ShipmentPoLinkRow {
+  shipmentId: string;
+  poId: string;
+}
+
+/** Shipments that contain at least one line from a purchase order. */
+export async function listShipmentPoLinks(
+  supabase: SupabaseClient,
+): Promise<ShipmentPoLinkRow[]> {
+  const seen = new Set<string>();
+  const links: ShipmentPoLinkRow[] = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("shipment_items")
+      .select("id, shipment_id, purchase_order_lines!inner(po_id)")
+      .order("id")
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    for (const row of page) {
+      const poLine = Array.isArray(row.purchase_order_lines)
+        ? row.purchase_order_lines[0]
+        : row.purchase_order_lines;
+      const shipmentId = String(row.shipment_id ?? "");
+      const poId = poLine?.po_id ? String(poLine.po_id) : "";
+      if (!shipmentId || !poId) continue;
+      const key = `${shipmentId}:${poId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      links.push({ shipmentId, poId });
+    }
+    if (page.length < pageSize) break;
+  }
+  return links;
+}

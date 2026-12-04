@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PO_CURRENCIES } from "@/lib/procurement/currencies";
 import type { ShippingInvoice } from "@/lib/db/shipping-invoices";
+import { fillEmptyLink, linkedIds, type ShipmentPoLink } from "@/lib/shipping-invoices/suggest-links";
 
 interface Option {
   id: string;
@@ -35,6 +36,7 @@ export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
   const [drawer, setDrawer] = useState<DrawerRecord | null>(null);
   const [shipments, setShipments] = useState<Option[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<Option[]>([]);
+  const [links, setLinks] = useState<ShipmentPoLink[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [file, setFile] = useState<File | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -49,6 +51,7 @@ export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
     setInvoices(data.invoices ?? []);
     setShipments(data.shipments ?? []);
     setPurchaseOrders(data.purchaseOrders ?? []);
+    setLinks(data.links ?? []);
   }, []);
 
   useEffect(() => {
@@ -61,6 +64,7 @@ export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
         setInvoices(data.invoices ?? []);
         setShipments(data.shipments ?? []);
         setPurchaseOrders(data.purchaseOrders ?? []);
+        setLinks(data.links ?? []);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -114,6 +118,31 @@ export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
       setSaving(false);
     }
   }
+
+  function chooseShipment(shipmentId: string) {
+    setForm((current) => ({
+      ...current,
+      shipment_id: shipmentId,
+      po_id: fillEmptyLink({
+        currentId: current.po_id,
+        matches: linkedIds(links, "shipmentId", shipmentId, "poId"),
+      }),
+    }));
+  }
+
+  function choosePo(poId: string) {
+    setForm((current) => ({
+      ...current,
+      po_id: poId,
+      shipment_id: fillEmptyLink({
+        currentId: current.shipment_id,
+        matches: linkedIds(links, "poId", poId, "shipmentId"),
+      }),
+    }));
+  }
+
+  const shipmentsForPo = linkedIds(links, "poId", form.po_id, "shipmentId");
+  const posForShipment = linkedIds(links, "shipmentId", form.shipment_id, "poId");
 
   async function remove(id: string) {
     if (!confirm("Delete this shipping invoice?")) return;
@@ -169,12 +198,14 @@ export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
               label: shipment.shipment_number ?? shipment.id,
             }))}
             value={form.shipment_id}
-            onChange={(shipmentId) =>
-              setForm((current) => ({ ...current, shipment_id: shipmentId }))
-            }
+            onChange={chooseShipment}
             placeholder="Paste a shipment number"
             emptyLabel="No shipment"
+            preferredIds={form.po_id && !form.shipment_id ? shipmentsForPo : undefined}
           />
+          {form.po_id && !form.shipment_id && shipmentsForPo.length === 0 ? (
+            <p className="mt-1 text-sm text-stone-500">No shipment found for this PO</p>
+          ) : null}
         </div>
         <div className="block text-sm">
           <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
@@ -195,10 +226,14 @@ export function ShippingInvoicesManager({ canWrite }: { canWrite: boolean }) {
               label: po.po_number ?? po.id,
             }))}
             value={form.po_id}
-            onChange={(poId) => setForm((current) => ({ ...current, po_id: poId }))}
+            onChange={choosePo}
             placeholder="Paste a PO number"
             emptyLabel="No purchase order"
+            preferredIds={form.shipment_id && !form.po_id ? posForShipment : undefined}
           />
+          {form.shipment_id && !form.po_id && posForShipment.length === 0 ? (
+            <p className="mt-1 text-sm text-stone-500">No purchase order found for this shipment</p>
+          ) : null}
         </div>
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Invoice number</span>
