@@ -20,11 +20,13 @@ export interface AllocationView {
 
 export interface AllocationSource {
   shipment_item_id: string | null;
+  shipment_id: string | null;
   packaging_po_line_id: string;
   label: string;
   source_qty: number;
   allocated_qty: number;
   buffer_qty: number;
+  gross_weight_kg: number | null;
 }
 
 export interface AllocationBatch {
@@ -88,7 +90,9 @@ async function loadContext(supabase: SupabaseClient) {
     supabase
       .from("packaging_batch_allocations")
       .select("id, qty, shipment_item_id, packaging_po_line_id, fg_po_line_id"),
-    supabase.from("shipment_items").select("id, shipment_id, po_line_id, quantity"),
+    supabase
+      .from("shipment_items")
+      .select("id, shipment_id, po_line_id, quantity, gross_weight_kg"),
     supabase
       .from("purchase_order_lines")
       .select("id, po_id, sku_id, qty_ordered, qty_received"),
@@ -215,11 +219,14 @@ export async function listPackagingAllocations(
     const used = usedByItem.get(item.id) ?? 0;
     sources.push({
       shipment_item_id: item.id,
+      shipment_id: item.shipment_id,
       packaging_po_line_id: item.po_line_id,
       label: `${shipmentById.get(item.shipment_id) ?? "Shipment"} · ${poById.get(line?.po_id ?? "") ?? ""} · ${sku.sku_code}`,
       source_qty: cap,
       allocated_qty: used,
       buffer_qty: cap - used,
+      gross_weight_kg:
+        item.gross_weight_kg == null ? null : num(item.gross_weight_kg),
     });
   }
 
@@ -233,11 +240,13 @@ export async function listPackagingAllocations(
       const used = usedByLine.get(line.id) ?? 0;
       sources.push({
         shipment_item_id: null,
+        shipment_id: null,
         packaging_po_line_id: line.id,
         label: `${poById.get(line.po_id) ?? "PO"} · ${sku.sku_code} (not on a shipment)`,
         source_qty: cap,
         allocated_qty: used,
         buffer_qty: cap - used,
+        gross_weight_kg: null,
       });
     }
   }

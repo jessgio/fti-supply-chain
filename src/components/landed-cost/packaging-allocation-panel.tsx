@@ -16,9 +16,11 @@ function pieces(value: number): string {
 export function PackagingAllocationPanel({
   shipmentId,
   fgPoLineId,
+  onWeightsSaved,
 }: {
   shipmentId?: string;
   fgPoLineId?: string;
+  onWeightsSaved?: () => void;
 }) {
   const [allocations, setAllocations] = useState<AllocationView[]>([]);
   const [sources, setSources] = useState<AllocationSource[]>([]);
@@ -27,6 +29,8 @@ export function PackagingAllocationPanel({
   const [batchId, setBatchId] = useState(fgPoLineId ?? "");
   const [qty, setQty] = useState("");
   const [editing, setEditing] = useState<Record<string, string>>({});
+  const [weights, setWeights] = useState<Record<string, string>>({});
+  const [savingWeights, setSavingWeights] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -39,6 +43,13 @@ export function PackagingAllocationPanel({
     setAllocations(data.allocations ?? []);
     setSources(data.sources ?? []);
     setBatches(data.batches ?? []);
+    const nextWeights: Record<string, string> = {};
+    for (const source of (data.sources ?? []) as AllocationSource[]) {
+      if (!source.shipment_item_id) continue;
+      nextWeights[source.shipment_item_id] =
+        source.gross_weight_kg != null ? String(source.gross_weight_kg) : "";
+    }
+    setWeights(nextWeights);
   }, [shipmentId, fgPoLineId]);
 
   useEffect(() => {
@@ -54,6 +65,13 @@ export function PackagingAllocationPanel({
         setAllocations(data.allocations ?? []);
         setSources(data.sources ?? []);
         setBatches(data.batches ?? []);
+        const nextWeights: Record<string, string> = {};
+        for (const source of (data.sources ?? []) as AllocationSource[]) {
+          if (!source.shipment_item_id) continue;
+          nextWeights[source.shipment_item_id] =
+            source.gross_weight_kg != null ? String(source.gross_weight_kg) : "";
+        }
+        setWeights(nextWeights);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
@@ -62,6 +80,43 @@ export function PackagingAllocationPanel({
       cancelled = true;
     };
   }, [shipmentId, fgPoLineId]);
+
+  async function saveWeights() {
+    setError(null);
+    setSavingWeights(true);
+    try {
+      const byShipment = new Map<string, Array<{ shipment_item_id: string; gross_weight_kg: number | null }>>();
+      for (const source of sources) {
+        if (!source.shipment_id || !source.shipment_item_id) continue;
+        const raw = (weights[source.shipment_item_id] ?? "").trim();
+        const list = byShipment.get(source.shipment_id) ?? [];
+        list.push({
+          shipment_item_id: source.shipment_item_id,
+          gross_weight_kg: raw ? Number(raw) : null,
+        });
+        byShipment.set(source.shipment_id, list);
+      }
+      if (byShipment.size === 0) {
+        setError("No shipment lines to weigh.");
+        return;
+      }
+      for (const [id, rows] of byShipment) {
+        const res = await fetch(`/api/shipments/${id}/weights`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ weights: rows }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "Could not save weights");
+      }
+      await load();
+      onWeightsSaved?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save weights");
+    } finally {
+      setSavingWeights(false);
+    }
+  }
 
   async function addAllocation() {
     setError(null);
@@ -127,6 +182,38 @@ export function PackagingAllocationPanel({
           change when you split it.
         </p>
       </div>
+      {fgPoLineId && sources.some((source) => source.shipment_item_id) ? (
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-stone-800">Gross weight</p>
+          <p className="text-sm text-stone-600">
+            Weight can be entered after a shipment is closed. This does not change quantities.
+          </p>
+          {sources
+            .filter((source) => source.shipment_item_id)
+            .map((source) => (
+              <label key={sourceIdentity(source)} className="flex items-center gap-3 text-sm">
+                <span className="min-w-0 flex-1 text-stone-700">{source.label}</span>
+                <Input
+                  className="h-8 w-28"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="kg"
+                  value={weights[source.shipment_item_id ?? ""] ?? ""}
+                  onChange={(event) =>
+                    setWeights((prev) => ({
+                      ...prev,
+                      [source.shipment_item_id ?? ""]: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+            ))}
+          <Button type="button" disabled={savingWeights} onClick={() => void saveWeights()}>
+            Save weights
+          </Button>
+        </div>
+      ) : null}
       {sources.length > 0 ? (
         <ul className="space-y-1 text-sm text-stone-700">
           {sources.map((source) => (

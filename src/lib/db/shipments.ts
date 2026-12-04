@@ -715,6 +715,47 @@ export async function createShipment(
   return created;
 }
 
+/**
+ * Update gross weight only. Allowed on a closed shipment. Does not change
+ * quantities, dates, status, or receipts.
+ */
+export async function updateShipmentLineWeights(
+  supabase: SupabaseClient,
+  shipmentId: string,
+  weights: Array<{ shipment_item_id: string; gross_weight_kg: number | null }>,
+): Promise<Shipment> {
+  const existing = await getShipment(supabase, shipmentId);
+  if (!existing) throw new Error("Shipment not found.");
+
+  const allowed = new Set(
+    (existing.purchase_orders ?? []).flatMap((po) =>
+      (po.items ?? []).map((item) => item.id),
+    ),
+  );
+
+  for (const row of weights) {
+    if (!allowed.has(row.shipment_item_id)) {
+      throw new Error("That line is not on this shipment.");
+    }
+    const weight = row.gross_weight_kg;
+    if (weight != null && (!Number.isFinite(weight) || weight < 0)) {
+      throw new Error("Gross weight must be zero or more.");
+    }
+    const { error } = await supabase
+      .from("shipment_items")
+      .update({
+        gross_weight_kg: weight != null && weight > 0 ? weight : null,
+      })
+      .eq("id", row.shipment_item_id)
+      .eq("shipment_id", shipmentId);
+    if (error) throw error;
+  }
+
+  const updated = await getShipment(supabase, shipmentId);
+  if (!updated) throw new Error("Failed to load updated shipment.");
+  return updated;
+}
+
 export async function updateShipment(
   supabase: SupabaseClient,
   id: string,
