@@ -52,6 +52,7 @@ export async function POST(request: Request) {
       product_sku_id: body.product_sku_id,
       extract_id: body.extract_id,
       extract_kg_per_unit: kgPerUnit,
+      effective_from: body.effective_from ?? null,
       notes: body.notes ?? null,
     });
     return NextResponse.json({ formula });

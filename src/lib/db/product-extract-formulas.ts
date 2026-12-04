@@ -9,6 +9,7 @@ type FormulaRow = {
   product_sku_id: string;
   extract_id: string;
   extract_kg_per_unit: number;
+  effective_from?: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -17,7 +18,7 @@ type FormulaRow = {
 };
 
 const FORMULA_SELECT =
-  "id, product_sku_id, extract_id, extract_kg_per_unit, notes, created_at, updated_at, " +
+  "id, product_sku_id, extract_id, extract_kg_per_unit, effective_from, notes, created_at, updated_at, " +
   "product:product_sku_id(sku_code, name), " +
   "extract:extract_id(item_no, description)";
 
@@ -31,6 +32,7 @@ function mapFormulaRow(row: FormulaRow): ProductExtractFormula {
     extract_item_no: row.extract?.item_no ?? "",
     extract_name: row.extract?.description ?? null,
     extract_kg_per_unit: Number(row.extract_kg_per_unit),
+    effective_from: row.effective_from ?? undefined,
     notes: row.notes,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -86,6 +88,7 @@ export async function createProductExtractFormula(
       product_sku_id: input.product_sku_id,
       extract_id: input.extract_id,
       extract_kg_per_unit: input.extract_kg_per_unit,
+      effective_from: input.effective_from || "2000-01-01",
       notes: input.notes?.trim() || null,
     })
     .select(FORMULA_SELECT)
@@ -115,6 +118,9 @@ export async function updateProductExtractFormula(
   if (input.notes !== undefined) {
     patch.notes = input.notes?.trim() || null;
   }
+  if (input.effective_from !== undefined) {
+    patch.effective_from = input.effective_from || "2000-01-01";
+  }
   const { data, error } = await supabase
     .from("product_extract_formulas")
     .update(patch)
@@ -124,7 +130,7 @@ export async function updateProductExtractFormula(
   if (error) {
     if (error.code === "23505") {
       throw new Error(
-        "This product already has a formula for that extract.",
+        "This product already has this extract from that date. Use a later effective date for a new formula.",
       );
     }
     throw error;
