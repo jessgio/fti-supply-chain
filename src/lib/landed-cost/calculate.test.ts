@@ -9,6 +9,23 @@ import {
   type LandedWorld,
 } from "@/lib/landed-cost/calculate";
 
+test("a zero unit price stays zero when another line on the order has a price", () => {
+  const cost = poGoodsCost({
+    currency: "IDR",
+    invoiceTotal: 33216750,
+    pphAmount: 0,
+    lines: [
+      { id: "eflute", costQty: 10500, unitCost: 0 },
+      { id: "box", costQty: 10500, unitCost: 2850 },
+    ],
+    payments: [{ amount: 33216750, currency: "IDR", exchangeRate: null }],
+  });
+
+  assert.equal(cost.perPiece.eflute, 0);
+  assert.equal(cost.lineIdr.eflute, 0);
+  assert.equal(cost.lineIdr.box, 33216750);
+});
+
 test("withholding is excluded from purchase cost", () => {
   const cost = poGoodsCost({
     currency: "IDR",

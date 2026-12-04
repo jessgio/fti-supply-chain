@@ -102,15 +102,14 @@ function allocateByWeight(
   weights: Record<string, number>,
 ): Record<string, number> {
   const ids = Object.keys(weights);
-  const sum = ids.reduce((acc, id) => acc + weights[id]!, 0);
+  const positive = ids.filter((id) => weights[id]! > 0);
+  const sum = positive.reduce((acc, id) => acc + weights[id]!, 0);
   const out: Record<string, number> = {};
-  if (!(sum > 0) || !(total > 0)) {
-    for (const id of ids) out[id] = 0;
-    return out;
-  }
+  for (const id of ids) out[id] = 0;
+  if (!(sum > 0) || !(total > 0)) return out;
   let assigned = 0;
-  ids.forEach((id, index) => {
-    if (index === ids.length - 1) {
+  positive.forEach((id, index) => {
+    if (index === positive.length - 1) {
       out[id] = roundMoney(total - assigned);
       return;
     }
@@ -145,10 +144,18 @@ export function poGoodsCost(input: {
   const extraWithholding = Math.max(0, withholding - Math.max(0, input.pphAmount));
   const target = Math.max(0, input.invoiceTotal - extraWithholding);
   const weights: Record<string, number> = {};
+  const valueWeights: Record<string, number> = {};
+  let anyValue = false;
   for (const line of input.lines) {
     const qty = line.costQty > 0 ? line.costQty : 0;
     const value = qty * Math.max(0, line.unitCost);
-    weights[line.id] = value > 0 ? value : qty;
+    valueWeights[line.id] = value;
+    if (value > 0) anyValue = true;
+  }
+  for (const line of input.lines) {
+    const qty = line.costQty > 0 ? line.costQty : 0;
+    // A real zero price stays zero. Quantity is only a fallback when no line has a price.
+    weights[line.id] = anyValue ? valueWeights[line.id]! : qty;
   }
 
   const empty = (basis: CostBasis, total: number | null): PoGoodsCost => {
