@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { PageShell } from "@/components/dashboard/page-shell";
+import { PackagingAllocationPanel } from "@/components/landed-cost/packaging-allocation-panel";
 import type {
   BatchCost,
   CostCell,
@@ -80,6 +81,7 @@ function BatchDetail({ batch }: { batch: BatchCost }) {
         </ul>
       ) : null}
       <p className="text-sm text-stone-600">{batch.filling.label}</p>
+      <PackagingAllocationPanel fgPoLineId={batch.id} />
     </div>
   );
 }

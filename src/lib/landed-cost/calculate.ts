@@ -488,6 +488,8 @@ export interface LandedPo {
 }
 
 export interface LandedShipmentLine {
+  /** Shipment line id. Falls back to the purchase-order line when a test omits it. */
+  id?: string;
   poLineId: string;
   quantity: number;
   grossWeightKg: number | null;
@@ -523,6 +525,14 @@ export interface LandedFormula {
   kgPerUnit: number;
 }
 
+export interface PackagingAllocation {
+  id: string;
+  shipmentItemId: string | null;
+  packagingPoLineId: string;
+  fgPoLineId: string;
+  qty: number;
+}
+
 export interface LandedWorld {
   skus: Array<SkuRef & { isPackaging: boolean; isExtract: boolean }>;
   bom: BomLink[];
@@ -531,6 +541,8 @@ export interface LandedWorld {
   shipments: LandedShipment[];
   historicalInvoices: HistoricalShippingInvoice[];
   deliveryNotes: DeliveryNoteInput[];
+  /** Pieces of a packaging line assigned to a finished-good run. */
+  allocations?: PackagingAllocation[];
 }
 
 export interface ExtractDrill {
@@ -550,7 +562,7 @@ export interface PartDrill {
   purchase: CostCell;
   shipping: CostCell;
   surveyor: CostCell;
-  link: "delivery_note" | "average";
+  link: "allocation" | "delivery_note" | "average";
   linkDetail: string;
 }
 
@@ -618,6 +630,7 @@ function sumPieceCells(cells: CostCell[], empty: CostCell): CostCell {
 interface ResolvedShippingLine {
   shipmentId: string;
   shipmentNumber: string;
+  shipmentItemId: string;
   poLineId: string;
   skuId: string;
   quantity: number;
@@ -630,6 +643,26 @@ interface ResolvedShippingLine {
 
 function invoiceIdr(invoice: HistoricalShippingInvoice): number | null {
   return amountToIdr(invoice.amount, invoice.currency, invoice.exchangeRate);
+}
+
+function shipmentLineId(line: LandedShipmentLine): string {
+  return line.id ?? line.poLineId;
+}
+
+function nameShippingGap(gap: string, shipmentNumber: string): string {
+  if (gap.startsWith("Gross weight")) {
+    return `Gross weight is missing on shipment ${shipmentNumber}, so its shipping bill was not split.`;
+  }
+  if (gap === "Shipping invoice not logged.") {
+    return `Shipping invoice not logged for shipment ${shipmentNumber}.`;
+  }
+  if (gap === "Shipment has no pieces.") {
+    return `Shipment ${shipmentNumber} has no pieces to split a shipping bill across.`;
+  }
+  if (gap.includes("exchange rate") && !gap.includes(shipmentNumber)) {
+    return `${gap.replace(/\.$/, "")} on shipment ${shipmentNumber}.`;
+  }
+  return gap;
 }
 
 function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, linePo: Map<string, string>): ResolvedShippingLine[] {
@@ -681,20 +714,22 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
             paymentRequestIdr: paymentIdr,
             historicalIdr: manuals.length + poOnly.length > 0 ? 1 : null,
             lines: shipment.lines.map((line) => ({
-              id: line.poLineId,
+              id: shipmentLineId(line),
               quantity: line.quantity,
               grossWeightKg: line.grossWeightKg,
             })),
           });
       for (const line of shipment.lines) {
+        const itemId = shipmentLineId(line);
         resolved.push({
           shipmentId: shipment.id,
           shipmentNumber: shipment.number,
+          shipmentItemId: itemId,
           poLineId: line.poLineId,
           skuId: lineSku.get(line.poLineId) ?? "",
           quantity: line.quantity,
           deliveryDate: shipment.deliveryDate,
-          shippingIdr: allocation.lineIdr[line.poLineId] ?? null,
+          shippingIdr: allocation.lineIdr[itemId] ?? null,
           gap: allocation.gap,
           duplicate: allocation.duplicate || duplicate,
           source: "payment_request",
@@ -703,94 +738,41 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
       continue;
     }
 
-    const wholeManuals = manuals.filter((invoice) => invoice.poId == null);
-    const scopedManuals = manuals.filter((invoice) => invoice.poId != null);
     let manualGap: string | null = null;
     let manualTotal = 0;
-    const scopedTotals = new Map<string, number>();
-
-    for (const invoice of [...wholeManuals, ...scopedManuals]) {
+    for (const invoice of manuals) {
       const idr = invoiceIdr(invoice);
       if (idr == null) {
         manualGap = `Historical invoice ${invoice.invoiceNumber} has no exchange rate.`;
         break;
       }
-      if (invoice.poId) {
-        scopedTotals.set(invoice.poId, (scopedTotals.get(invoice.poId) ?? 0) + idr);
-      } else {
-        manualTotal += idr;
-      }
+      manualTotal += idr;
     }
 
     if (manuals.length > 0) {
-      if (manualGap) {
-        for (const line of shipment.lines) {
-          resolved.push({
-            shipmentId: shipment.id,
-            shipmentNumber: shipment.number,
-            poLineId: line.poLineId,
-            skuId: lineSku.get(line.poLineId) ?? "",
-            quantity: line.quantity,
-            deliveryDate: shipment.deliveryDate,
-            shippingIdr: null,
-            gap: manualGap,
-            duplicate: false,
-            source: "historical_invoice",
+      const allocation = manualGap
+        ? null
+        : allocateShipmentShipping({
+            paymentRequestIdr: null,
+            historicalIdr: manualTotal,
+            lines: shipment.lines.map((line) => ({
+              id: shipmentLineId(line),
+              quantity: line.quantity,
+              grossWeightKg: line.grossWeightKg,
+            })),
           });
-        }
-        continue;
-      }
-
-      const lineShares: Record<string, number | null> = {};
-      for (const line of shipment.lines) lineShares[line.poLineId] = 0;
-      let gap: string | null = null;
-
-      if (manualTotal > 0) {
-        const allocation = allocateShipmentShipping({
-          paymentRequestIdr: null,
-          historicalIdr: manualTotal,
-          lines: shipment.lines.map((line) => ({
-            id: line.poLineId,
-            quantity: line.quantity,
-            grossWeightKg: line.grossWeightKg,
-          })),
-        });
-        gap = allocation.gap;
-        for (const line of shipment.lines) {
-          lineShares[line.poLineId] = allocation.lineIdr[line.poLineId];
-        }
-      }
-
-      for (const [poId, total] of scopedTotals) {
-        const subset = shipment.lines.filter((line) => linePo.get(line.poLineId) === poId);
-        const allocation = allocateShipmentShipping({
-          paymentRequestIdr: null,
-          historicalIdr: total,
-          lines: subset.map((line) => ({
-            id: line.poLineId,
-            quantity: line.quantity,
-            grossWeightKg: line.grossWeightKg,
-          })),
-        });
-        if (allocation.gap) gap = allocation.gap;
-        for (const line of subset) {
-          const current = lineShares[line.poLineId];
-          const extra = allocation.lineIdr[line.poLineId];
-          lineShares[line.poLineId] =
-            current == null || extra == null ? null : roundMoney(current + extra);
-        }
-      }
-
       for (const line of shipment.lines) {
+        const itemId = shipmentLineId(line);
         resolved.push({
           shipmentId: shipment.id,
           shipmentNumber: shipment.number,
+          shipmentItemId: itemId,
           poLineId: line.poLineId,
           skuId: lineSku.get(line.poLineId) ?? "",
           quantity: line.quantity,
           deliveryDate: shipment.deliveryDate,
-          shippingIdr: gap ? null : (lineShares[line.poLineId] ?? null),
-          gap,
+          shippingIdr: manualGap ? null : (allocation?.lineIdr[itemId] ?? null),
+          gap: manualGap ?? allocation?.gap ?? null,
           duplicate: false,
           source: "historical_invoice",
         });
@@ -802,6 +784,7 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
       resolved.push({
         shipmentId: shipment.id,
         shipmentNumber: shipment.number,
+        shipmentItemId: shipmentLineId(line),
         poLineId: line.poLineId,
         skuId: lineSku.get(line.poLineId) ?? "",
         quantity: line.quantity,
@@ -885,6 +868,7 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
     if (line.source === "none" && line.gap == null) {
       line.gap = "Shipping invoice not logged.";
     }
+    if (line.gap) line.gap = nameShippingGap(line.gap, line.shipmentNumber);
   }
 
   return resolved;
@@ -1179,6 +1163,146 @@ function piecesOf(line: LandedPoLine): number {
   return line.receipts.reduce((sum, receipt) => sum + (receipt.qty > 0 ? receipt.qty : 0), 0);
 }
 
+function packagingSkuIdOf(poLineId: string, world: LandedWorld): string | null {
+  for (const po of world.pos) {
+    const line = po.lines.find((row) => row.id === poLineId);
+    if (line) return line.skuId;
+  }
+  return null;
+}
+
+function shipmentLineById(world: LandedWorld, shipmentItemId: string): {
+  shipmentNumber: string;
+  quantity: number;
+} | null {
+  for (const shipment of world.shipments) {
+    const line = shipment.lines.find((row) => shipmentLineId(row) === shipmentItemId);
+    if (line) return { shipmentNumber: shipment.number, quantity: line.quantity };
+  }
+  return null;
+}
+
+function sourceShippingPerPiece(
+  alloc: PackagingAllocation,
+  shipping: ResolvedShippingLine[],
+): { perPiece: number | null; gap: string | null } {
+  if (alloc.shipmentItemId) {
+    const row = shipping.find((line) => line.shipmentItemId === alloc.shipmentItemId);
+    if (!row) return { perPiece: null, gap: "Allocated shipment line was not found." };
+    if (row.gap || row.shippingIdr == null) {
+      return { perPiece: null, gap: row.gap ?? "Shipping is incomplete." };
+    }
+    return {
+      perPiece: row.quantity > 0 ? roundMoney(row.shippingIdr / row.quantity) : null,
+      gap: null,
+    };
+  }
+  const rows = shipping.filter((line) => line.poLineId === alloc.packagingPoLineId);
+  if (rows.length === 0) {
+    return { perPiece: null, gap: "Shipping invoice not logged for this packaging line." };
+  }
+  const blocked = rows.find((line) => line.gap || line.shippingIdr == null);
+  if (blocked) return { perPiece: null, gap: blocked.gap };
+  const qty = rows.reduce((sum, line) => sum + line.quantity, 0);
+  const idr = rows.reduce((sum, line) => sum + (line.shippingIdr ?? 0), 0);
+  return { perPiece: qty > 0 ? roundMoney(idr / qty) : null, gap: null };
+}
+
+function bufferLabel(alloc: PackagingAllocation, world: LandedWorld): string {
+  const allocations = world.allocations ?? [];
+  if (alloc.shipmentItemId) {
+    const source = shipmentLineById(world, alloc.shipmentItemId);
+    const used = allocations
+      .filter((row) => row.shipmentItemId === alloc.shipmentItemId)
+      .reduce((sum, row) => sum + row.qty, 0);
+    if (!source) return `${alloc.qty} pieces from a shipment line`;
+    const left = roundMoney(source.quantity - used);
+    return `${alloc.qty} pieces from shipment ${source.shipmentNumber}. ${left} pieces remain as buffer`;
+  }
+  let cap = 0;
+  let poNumber = "";
+  for (const po of world.pos) {
+    const line = po.lines.find((row) => row.id === alloc.packagingPoLineId);
+    if (!line) continue;
+    poNumber = po.number;
+    const received = line.receipts.reduce((sum, receipt) => sum + receipt.qty, 0);
+    cap = received > 0 ? received : line.qtyOrdered;
+  }
+  const used = allocations
+    .filter((row) => row.packagingPoLineId === alloc.packagingPoLineId)
+    .reduce((sum, row) => sum + row.qty, 0);
+  return `${alloc.qty} pieces from ${poNumber || "the packaging order"}. ${roundMoney(cap - used)} pieces remain as buffer`;
+}
+
+function partFromAllocations(
+  batchLineId: string,
+  packagingSkuId: string,
+  economics: Map<string, LineEconomics>,
+  shipping: ResolvedShippingLine[],
+  world: LandedWorld,
+): { purchase: CostCell; shipping: CostCell; surveyor: CostCell; detail: string } | null {
+  const allocs = (world.allocations ?? []).filter(
+    (alloc) =>
+      alloc.fgPoLineId === batchLineId &&
+      packagingSkuIdOf(alloc.packagingPoLineId, world) === packagingSkuId,
+  );
+  if (allocs.length === 0) return null;
+
+  let qty = 0;
+  let purchase = 0;
+  let survey = 0;
+  let shippingSum = 0;
+  let shipGap: string | null = null;
+  let basis: CostBasis = "paid";
+  for (const alloc of allocs) {
+    const cost = economics.get(alloc.packagingPoLineId);
+    if (!cost || cost.perPiece == null) {
+      return {
+        purchase: cell(
+          null,
+          cost?.basis === "missing_fx" ? "missing_fx" : "gap",
+          "Allocated packaging line has no purchase cost.",
+        ),
+        shipping: cell(null, "gap", "Allocated packaging line has no purchase cost."),
+        surveyor: cell(null, "gap", "Allocated packaging line has no purchase cost."),
+        detail: "An allocation points at a packaging line with no cost.",
+      };
+    }
+    const ship = sourceShippingPerPiece(alloc, shipping);
+    qty += alloc.qty;
+    purchase += cost.perPiece * alloc.qty;
+    survey += (cost.surveyor.idrPerPiece ?? 0) * alloc.qty;
+    if (ship.gap || ship.perPiece == null) shipGap = ship.gap ?? "Shipping is incomplete.";
+    else shippingSum += ship.perPiece * alloc.qty;
+    if (cost.basis === "not_fully_paid" || cost.basis === "not_paid" || cost.basis === "missing_fx") {
+      basis = cost.basis;
+    }
+  }
+  if (!(qty > 0)) return null;
+  const phrases = allocs.map((alloc) => bufferLabel(alloc, world)).join("; ");
+  return {
+    purchase: cell(
+      roundMoney(purchase / qty),
+      basis,
+      "Purchase per piece from the allocated packaging line. Splitting the line does not change that cost.",
+    ),
+    shipping: cell(
+      shipGap ? null : roundMoney(shippingSum / qty),
+      shipGap ? "gap" : "paid",
+      shipGap ??
+        "Shipping per piece from the allocated shipment line, by its share of gross weight.",
+    ),
+    surveyor: cell(
+      roundMoney(survey / qty),
+      roundMoney(survey / qty) > 0 ? "paid" : "none",
+      roundMoney(survey / qty) > 0
+        ? "Surveyor per piece from the allocated packaging order."
+        : "No surveyor fee on the allocated packaging order.",
+    ),
+    detail: `Allocated to this run: ${phrases}.`,
+  };
+}
+
 export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
   const skuById = new Map(world.skus.map((sku) => [sku.id, sku]));
   const lineSku = new Map<string, string>();
@@ -1261,22 +1385,39 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
           );
           const linked = partLinks.length > 0;
           const coverQty = partLinks.reduce((sum, link) => sum + link.pcs, 0);
-          const purchasePart = partPurchase(
+          const allocated = partFromAllocations(
+            line.id,
             row.packagingSkuId,
-            asOf,
             economics,
+            shipping,
             world,
-            linked && coverQty > 0 ? coverQty : null,
           );
+          const purchasePart = allocated
+            ? allocated.purchase
+            : partPurchase(
+                row.packagingSkuId,
+                asOf,
+                economics,
+                world,
+                linked && coverQty > 0 ? coverQty : null,
+              );
           const shipLines = shipping.filter((item) => item.skuId === row.packagingSkuId);
           const ship = averageShipping(shipLines, asOf);
           if (ship.duplicate) shippingDuplicate = true;
-          const shipCell = cell(
-            ship.perPiece,
-            ship.perPiece == null ? (ship.gap?.includes("exchange") ? "missing_fx" : "gap") : "paid",
-            ship.label,
-          );
-          const surveyPart = partSurveyor(row.packagingSkuId, asOf, economics, world);
+          const shipCell = allocated
+            ? allocated.shipping
+            : cell(
+                ship.perPiece,
+                ship.perPiece == null
+                  ? ship.gap?.includes("exchange")
+                    ? "missing_fx"
+                    : "gap"
+                  : "paid",
+                ship.label,
+              );
+          const surveyPart = allocated
+            ? allocated.surveyor
+            : partSurveyor(row.packagingSkuId, asOf, economics, world);
           const qty = row.qtyPerUnit > 0 ? row.qtyPerUnit : 1;
           const scaled = (item: CostCell): CostCell =>
             item.idrPerPiece == null
@@ -1288,6 +1429,11 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
             surveyor: scaled(surveyPart),
           });
           const dnList = [...new Set(partLinks.map((link) => link.dnNumber))].join(", ");
+          const linkKind: PartDrill["link"] = allocated
+            ? "allocation"
+            : linked
+              ? "delivery_note"
+              : "average";
           partDrills.push({
             skuId: row.packagingSkuId,
             skuCode: part?.code ?? "",
@@ -1296,10 +1442,12 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
             purchase: scaled(purchasePart),
             shipping: scaled(shipCell),
             surveyor: scaled(surveyPart),
-            link: linked ? "delivery_note" : "average",
-            linkDetail: linked
-              ? `Delivery note ${dnList} ties this part to this run. ${purchasePart.label}`
-              : `No delivery note links this part to this run. ${purchasePart.label}`,
+            link: linkKind,
+            linkDetail: allocated
+              ? allocated.detail
+              : linked
+                ? `Delivery note ${dnList} ties this part to this run. ${purchasePart.label}`
+                : `No delivery note links this part to this run. ${purchasePart.label}`,
           });
         }
         purchase = sumPieceCells(

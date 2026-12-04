@@ -53,7 +53,7 @@ function embedded<T>(value: T | T[] | null | undefined): T | null {
 export async function loadLandedCosts(
   supabase: SupabaseClient,
 ): Promise<ProductLandedCost[]> {
-  const [skuRows, bomRows, formulaRows, poRows, shipmentRows, invoiceRows, secondaryNotes, primaryNotes] =
+  const [skuRows, bomRows, formulaRows, poRows, shipmentRows, invoiceRows, secondaryNotes, primaryNotes, allocationRows] =
     await Promise.all([
       fetchAll(
         supabase,
@@ -82,7 +82,7 @@ export async function loadLandedCosts(
       fetchAll(
         supabase,
         "shipments",
-        "id, shipment_number, expected_delivery_date, shipment_items(po_line_id, quantity, gross_weight_kg), shipment_lark_submissions(invoice_kind, submitted_amount, submitted_currency, exchange_rate, lark_approval_status)",
+        "id, shipment_number, expected_delivery_date, shipment_items(id, po_line_id, quantity, gross_weight_kg), shipment_lark_submissions(invoice_kind, submitted_amount, submitted_currency, exchange_rate, lark_approval_status)",
         "shipment_number",
       ),
       fetchAll(
@@ -102,6 +102,12 @@ export async function loadLandedCosts(
         "primary_packaging_delivery_notes",
         "po_id, dn_number, delivery_date, primary_packaging_delivery_note_lines(product_name, total_pcs)",
         "delivery_date",
+      ),
+      fetchAll(
+        supabase,
+        "packaging_batch_allocations",
+        "id, shipment_item_id, packaging_po_line_id, fg_po_line_id, qty",
+        "created_at",
       ),
     ]);
 
@@ -209,6 +215,7 @@ export async function loadLandedCosts(
           exchangeRate: numOrNull(submission.exchange_rate),
         })),
       lines: ((row.shipment_items as Record<string, unknown>[] | null) ?? []).map((item) => ({
+        id: String(item.id),
         poLineId: String(item.po_line_id),
         quantity: num(item.quantity),
         grossWeightKg: numOrNull(item.gross_weight_kg),
@@ -222,6 +229,13 @@ export async function loadLandedCosts(
       amount: num(row.amount),
       currency: String(row.currency ?? "IDR"),
       exchangeRate: numOrNull(row.exchange_rate),
+    })),
+    allocations: allocationRows.map((row) => ({
+      id: String(row.id),
+      shipmentItemId: (row.shipment_item_id as string | null) ?? null,
+      packagingPoLineId: String(row.packaging_po_line_id),
+      fgPoLineId: String(row.fg_po_line_id),
+      qty: num(row.qty),
     })),
     deliveryNotes: [...secondaryNotes, ...primaryNotes].flatMap((row) => {
       const poId = row.po_id as string | null;

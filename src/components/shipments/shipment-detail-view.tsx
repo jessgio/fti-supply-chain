@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { PageShell } from "@/components/dashboard/page-shell";
 import { PoHoverLink } from "@/components/procurement/po-hover-link";
+import { PackagingAllocationPanel } from "@/components/landed-cost/packaging-allocation-panel";
 import { ShipmentDocumentsPanel } from "@/components/shipments/shipment-documents-panel";
 import { StatusUpdateNotesLink } from "@/components/status-updates/status-update-notes-link";
 import { ShipmentEditDialog } from "@/components/shipments/shipment-edit-dialog";
@@ -264,6 +265,18 @@ export function ShipmentDetailView({
               </table>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Send packaging to runs</CardTitle>
+          <CardDescription>
+            Split packaging on this shipment across manufacturer orders. The rest stays buffer.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <PackagingAllocationPanel shipmentId={shipment.id} />
         </CardContent>
       </Card>
 
