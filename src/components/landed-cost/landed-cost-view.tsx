@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { PageShell } from "@/components/dashboard/page-shell";
+import { ExtractSourcingPanel } from "@/components/landed-cost/extract-sourcing-panel";
 import { PackagingAllocationPanel } from "@/components/landed-cost/packaging-allocation-panel";
 import type {
   BatchCost,
@@ -94,6 +95,7 @@ function BatchDetail({
         </ul>
       ) : null}
       <p className="text-sm text-stone-600">{batch.filling.label}</p>
+      <ExtractSourcingPanel fgPoLineId={batch.id} onSaved={onWeightsSaved} />
       <PackagingAllocationPanel fgPoLineId={batch.id} onWeightsSaved={onWeightsSaved} />
     </div>
   );

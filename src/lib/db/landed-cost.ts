@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { matchExtractSkuIds } from "@/lib/extracts/extract-matching";
 import {
   buildLandedCosts,
   type LandedWorld,
@@ -34,6 +35,49 @@ async function fetchAll(
   return rows;
 }
 
+function missingSchema(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === "object" && "message" in error
+        ? String((error as { message: unknown }).message)
+        : String(error);
+  return /does not exist|schema cache|effective_from/i.test(message);
+}
+
+async function fetchFormulas(supabase: SupabaseClient): Promise<Record<string, unknown>[]> {
+  try {
+    return await fetchAll(
+      supabase,
+      "product_extract_formulas",
+      "product_sku_id, extract_id, extract_kg_per_unit, effective_from, extracts(item_no, description)",
+      "product_sku_id",
+    );
+  } catch (error) {
+    if (!missingSchema(error)) throw error;
+    return fetchAll(
+      supabase,
+      "product_extract_formulas",
+      "product_sku_id, extract_id, extract_kg_per_unit, extracts(item_no, description)",
+      "product_sku_id",
+    );
+  }
+}
+
+async function fetchOptional(
+  supabase: SupabaseClient,
+  table: string,
+  select: string,
+  orderColumn: string,
+): Promise<Record<string, unknown>[]> {
+  try {
+    return await fetchAll(supabase, table, select, orderColumn);
+  } catch (error) {
+    if (missingSchema(error)) return [];
+    throw error;
+  }
+}
+
 function num(value: unknown): number {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -67,16 +111,11 @@ export async function loadLandedCosts(
         "product_sku_id, packaging_sku_id, qty_per_unit",
         "product_sku_id",
       ),
-      fetchAll(
-        supabase,
-        "product_extract_formulas",
-        "product_sku_id, extract_id, extract_kg_per_unit, extracts(item_no, description)",
-        "product_sku_id",
-      ),
+      fetchFormulas(supabase),
       fetchAll(
         supabase,
         "purchase_orders",
-        "id, po_number, currency, status, discount_amount, tax_pct, pph_pct, other_charges, surveyor_amount, surveyor_currency, surveyor_exchange_rate, suppliers(name), purchase_order_lines(id, sku_id, qty_ordered, qty_received, is_closed, unit_cost, po_receipts(received_date, qty_received)), po_payments(amount, currency, exchange_rate, tax_withholding)",
+        "id, po_number, order_date, currency, status, discount_amount, tax_pct, pph_pct, other_charges, surveyor_amount, surveyor_currency, surveyor_exchange_rate, suppliers(name), purchase_order_lines(id, sku_id, qty_ordered, qty_received, is_closed, unit_cost, po_receipts(received_date, qty_received)), po_payments(amount, currency, exchange_rate, tax_withholding)",
         "po_number",
       ),
       fetchAll(
@@ -110,6 +149,34 @@ export async function loadLandedCosts(
         "created_at",
       ),
     ]);
+  const [codeRows, nameRows, sourcingRows, extractAllocationRows, extractNoteRows] =
+    await Promise.all([
+      fetchOptional(supabase, "extract_codes", "extract_id, item_code, extract_name", "item_code"),
+      fetchOptional(
+        supabase,
+        "extract_item_name_mappings",
+        "extract_id, manufacturer_name",
+        "manufacturer_name",
+      ),
+      fetchOptional(
+        supabase,
+        "fg_extract_sourcing",
+        "fg_po_line_id, extract_id, source",
+        "created_at",
+      ),
+      fetchOptional(
+        supabase,
+        "extract_batch_allocations",
+        "fg_po_line_id, extract_po_line_id, kg",
+        "created_at",
+      ),
+      fetchOptional(
+        supabase,
+        "extract_inbound_delivery_notes",
+        "po_id, extract_inbound_delivery_note_lines(item_code, extract_name)",
+        "delivery_date",
+      ),
+    ]);
 
   const skus = skuRows.map((row) => ({
     id: String(row.id),
@@ -118,9 +185,22 @@ export async function loadLandedCosts(
     isPackaging: Boolean(row.is_packaging),
     isExtract: Boolean(row.is_extract),
   }));
-  const extractSkuByItem = new Map(
-    skus.filter((sku) => sku.isExtract).map((sku) => [sku.code.trim().toUpperCase(), sku.id]),
-  );
+  const tokensByExtract = new Map<string, string[]>();
+  function addExtractToken(extractId: string, value: unknown) {
+    const text = String(value ?? "").trim();
+    if (!extractId || !text) return;
+    const list = tokensByExtract.get(extractId) ?? [];
+    list.push(text);
+    tokensByExtract.set(extractId, list);
+  }
+  for (const row of codeRows) {
+    addExtractToken(String(row.extract_id ?? ""), row.item_code);
+    addExtractToken(String(row.extract_id ?? ""), row.extract_name);
+  }
+  for (const row of nameRows) {
+    addExtractToken(String(row.extract_id ?? ""), row.manufacturer_name);
+  }
+  const skuTokens = skus.map((sku) => ({ id: sku.id, code: sku.code, name: sku.name }));
 
   const world: LandedWorld = {
     skus,
@@ -133,15 +213,25 @@ export async function loadLandedCosts(
       const extract = embedded(
         row.extracts as { item_no: string; description: string | null } | { item_no: string; description: string | null }[] | null,
       );
-      const itemNo = extract?.item_no?.trim().toUpperCase() ?? "";
-      const extractSkuId = extractSkuByItem.get(itemNo);
-      if (!extractSkuId) return [];
+      const extractId = String(row.extract_id ?? "");
+      const kgPerUnit = num(row.extract_kg_per_unit);
+      if (!extractId || !(kgPerUnit > 0)) return [];
+      const matchTokens = [
+        extract?.item_no ?? "",
+        extract?.description ?? "",
+        ...(tokensByExtract.get(extractId) ?? []),
+      ];
+      const purchaseSkuIds = matchExtractSkuIds(matchTokens, skuTokens);
       return [
         {
           productSkuId: String(row.product_sku_id),
-          extractSkuId,
+          extractId,
+          extractSkuId: purchaseSkuIds[0] ?? extractId,
+          purchaseSkuIds,
+          matchTokens,
           extractName: extract?.description || extract?.item_no || "Extract",
-          kgPerUnit: num(row.extract_kg_per_unit),
+          kgPerUnit,
+          effectiveFrom: String(row.effective_from ?? "2000-01-01").slice(0, 10),
         },
       ];
     }),
@@ -171,6 +261,7 @@ export async function loadLandedCosts(
       return {
         id: String(row.id),
         number: String(row.po_number ?? ""),
+        orderDate: row.order_date ? String(row.order_date).slice(0, 10) : null,
         supplierName: supplier?.name ?? "",
         currency: String(row.currency ?? "IDR"),
         invoiceTotal: totals.invoiceTotal,
@@ -241,6 +332,33 @@ export async function loadLandedCosts(
       fgPoLineId: String(row.fg_po_line_id),
       qty: num(row.qty),
     })),
+    extractSourcing: sourcingRows.flatMap((row) => {
+      const source = String(row.source ?? "");
+      if (source !== "fti" && source !== "manufacturer") return [];
+      return [
+        {
+          fgPoLineId: String(row.fg_po_line_id),
+          extractKey: String(row.extract_id),
+          source,
+        },
+      ];
+    }),
+    extractAllocations: extractAllocationRows.map((row) => ({
+      fgPoLineId: String(row.fg_po_line_id),
+      extractPoLineId: String(row.extract_po_line_id),
+      kg: num(row.kg),
+    })),
+    extractDeliveries: extractNoteRows.flatMap((row) => {
+      const poId = row.po_id as string | null;
+      if (!poId) return [];
+      const lines =
+        (row.extract_inbound_delivery_note_lines as
+          | { item_code?: string; extract_name?: string }[]
+          | null) ?? [];
+      const tokens = lines.flatMap((line) => [line.item_code ?? "", line.extract_name ?? ""]);
+      if (tokens.every((token) => !token.trim())) return [];
+      return [{ poId: String(poId), tokens }];
+    }),
     deliveryNotes: [...secondaryNotes, ...primaryNotes].flatMap((row) => {
       const poId = row.po_id as string | null;
       if (!poId) return [];

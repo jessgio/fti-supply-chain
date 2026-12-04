@@ -289,6 +289,9 @@ function world(): LandedWorld {
       },
     ],
     allocations: [],
+    extractSourcing: [
+      { fgPoLineId: "fill-line", extractKey: "extract", source: "fti" },
+    ],
   };
 }
 
@@ -472,9 +475,134 @@ test("weighted average uses each batch's pieces", () => {
       },
     ],
   });
+  input.extractSourcing = [
+    ...(input.extractSourcing ?? []),
+    { fgPoLineId: "fill-line-2", extractKey: "extract", source: "fti" },
+  ];
   const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
   assert.equal(cream.batches.length, 2);
   assert.equal(cream.weightedPieces, 40);
   assert.ok(cream.weightedAveragePerPiece != null);
   assert.notEqual(cream.batches[0]!.landedPerPiece, cream.batches[1]!.landedPerPiece);
+});
+
+test("a purchased extract is found by its code when the formula uses the trade name", () => {
+  const input = world();
+  input.skus.push({
+    id: "ope-code",
+    code: "6045758",
+    name: "OPE0121",
+    isPackaging: false,
+    isExtract: true,
+  });
+  input.formulas = [
+    {
+      productSkuId: "cream",
+      extractId: "ope",
+      extractSkuId: "ope-name",
+      purchaseSkuIds: ["ope-code"],
+      matchTokens: ["6045758", "ope0121"],
+      extractName: "OPE0121",
+      kgPerUnit: 0.01,
+    },
+  ];
+  input.extractSourcing = [{ fgPoLineId: "fill-line", extractKey: "ope", source: "fti" }];
+  const extractPo = input.pos.find((po) => po.id === "extract-po")!;
+  extractPo.lines[0]!.skuId = "ope-code";
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.extracts[0]!.ratePerKg, 500);
+  assert.equal(batch.extract.idrPerPiece, 5);
+  assert.match(batch.extracts[0]!.label, /Average of OPE0121/);
+});
+
+test("an extract with no delivery note stays a gap until someone chooses who supplied it", () => {
+  const input = world();
+  input.extractSourcing = [];
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.extract.idrPerPiece, null);
+  assert.match(batch.extract.label, /Choose whether FTI or the manufacturer supplied/);
+  assert.equal(batch.landedPerPiece, null);
+});
+
+test("a delivery note to the manufacturer treats that extract as FTI-supplied", () => {
+  const input = world();
+  input.extractSourcing = [];
+  input.formulas = [
+    {
+      productSkuId: "cream",
+      extractId: "extract",
+      extractSkuId: "extract",
+      matchTokens: ["ope0121"],
+      extractName: "OPE0121",
+      kgPerUnit: 0.01,
+    },
+  ];
+  input.extractDeliveries = [{ poId: "fill", tokens: ["OPE0121"] }];
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.extract.idrPerPiece, 5);
+  assert.match(batch.extracts[0]!.label, /Average of OPE0121/);
+});
+
+test("manufacturer-supplied extract adds nothing on top of the filling price", () => {
+  const input = world();
+  input.extractSourcing = [
+    { fgPoLineId: "fill-line", extractKey: "extract", source: "manufacturer" },
+  ];
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.extract.idrPerPiece, 0);
+  assert.equal(batch.extracts[0]!.label, "Included in manufacturer price.");
+  assert.equal(batch.landedPerPiece, 10640);
+});
+
+test("an allocated extract lot uses that lot's price and a later formula version", () => {
+  const input = world();
+  input.pos.push({
+    id: "extract-po-2",
+    number: "PO-EXT-2",
+    orderDate: "2026-06-01",
+    supplierName: "Extract Co",
+    currency: "IDR",
+    invoiceTotal: 4000,
+    pphAmount: 0,
+    surveyorAmount: null,
+    surveyorCurrency: null,
+    surveyorExchangeRate: null,
+    payments: [{ amount: 4000, currency: "IDR", exchangeRate: null }],
+    lines: [
+      {
+        id: "extract-line-2",
+        skuId: "extract",
+        costQty: 2,
+        qtyOrdered: 2,
+        unitCost: 2000,
+        receipts: [{ date: "2026-06-15", qty: 2 }],
+      },
+    ],
+  });
+  input.extractAllocations = [
+    { fgPoLineId: "fill-line", extractPoLineId: "extract-line-2", kg: 1 },
+  ];
+  input.formulas.push({
+    productSkuId: "cream",
+    extractId: "extract",
+    extractSkuId: "extract",
+    extractName: "Extract",
+    kgPerUnit: 0.02,
+    effectiveFrom: "2026-09-01",
+  });
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.extracts[0]!.kgPerUnit, 0.02);
+  assert.equal(batch.extracts[0]!.ratePerKg, 2000);
+  assert.match(batch.extracts[0]!.label, /Allocated from PO-EXT-2/);
+  assert.equal(batch.extract.idrPerPiece, 40);
+});
+
+test("a purchase ordered after the batch is not treated as already bought", () => {
+  const input = world();
+  const extractPo = input.pos.find((po) => po.id === "extract-po")!;
+  extractPo.orderDate = "2026-12-01";
+  extractPo.lines[0]!.receipts = [{ date: "2026-12-02", qty: 2 }];
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.match(batch.extracts[0]!.label, /has not been purchased/);
+  assert.equal(batch.extract.idrPerPiece, null);
 });

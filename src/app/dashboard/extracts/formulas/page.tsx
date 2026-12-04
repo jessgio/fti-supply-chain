@@ -38,6 +38,7 @@ function ExtractFormulasInner() {
   );
   const [addExtractId, setAddExtractId] = useState("");
   const [addKgPerUnit, setAddKgPerUnit] = useState("");
+  const [addEffectiveFrom, setAddEffectiveFrom] = useState("");
   const [addNotes, setAddNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [productFilter, setProductFilter] = useState("");
@@ -147,6 +148,7 @@ function ExtractFormulasInner() {
           product_sku_id: selectedProduct.id,
           extract_id: addExtractId,
           extract_kg_per_unit: kg,
+          effective_from: addEffectiveFrom || null,
           notes: addNotes.trim() || null,
         }),
       });
@@ -155,6 +157,7 @@ function ExtractFormulasInner() {
       setFormulas((prev) => [data.formula, ...prev]);
       setAddExtractId("");
       setAddKgPerUnit("");
+      setAddEffectiveFrom("");
       setAddNotes("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save");
@@ -168,6 +171,7 @@ function ExtractFormulasInner() {
     patch: {
       extract_id?: string;
       extract_kg_per_unit?: number;
+      effective_from?: string | null;
       notes?: string | null;
     },
   ) {
@@ -368,7 +372,7 @@ function ExtractFormulasInner() {
             <CardContent className="space-y-4">
               {selectedProduct ? (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-[1fr_8rem_auto] sm:items-end">
+                  <div className="grid gap-3 sm:grid-cols-[1fr_8rem_10rem_auto] sm:items-end">
                     <div>
                       <label className="mb-1 block text-xs font-medium text-stone-500">
                         Extract
@@ -401,6 +405,16 @@ function ExtractFormulasInner() {
                         placeholder="0.000001"
                       />
                     </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-stone-500">
+                        Effective from
+                      </label>
+                      <Input
+                        type="date"
+                        value={addEffectiveFrom}
+                        onChange={(e) => setAddEffectiveFrom(e.target.value)}
+                      />
+                    </div>
                     <Button disabled={saving} onClick={() => void handleAdd()}>
                       <Plus className="mr-1.5 h-3.5 w-3.5" />
                       Add
@@ -425,6 +439,7 @@ function ExtractFormulasInner() {
                             <th className="px-3 py-2 text-right font-medium">
                               kg / pc
                             </th>
+                            <th className="px-3 py-2 font-medium">Effective from</th>
                             <th className="px-3 py-2 font-medium">Notes</th>
                             <th className="px-3 py-2 w-10" />
                           </tr>
@@ -474,6 +489,20 @@ function ExtractFormulasInner() {
                                     )
                                   }
                                   aria-label={`kg per unit for ${formula.extract_item_no}`}
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <Input
+                                  key={`${formula.id}-from-${formula.effective_from ?? ""}`}
+                                  type="date"
+                                  className="h-8 text-xs"
+                                  defaultValue={(formula.effective_from ?? "").slice(0, 10)}
+                                  onBlur={(e) => {
+                                    const next = e.target.value;
+                                    if (next === (formula.effective_from ?? "").slice(0, 10)) return;
+                                    void handleUpdate(formula, { effective_from: next || null });
+                                  }}
+                                  aria-label={`Effective date for ${formula.extract_item_no}`}
                                 />
                               </td>
                               <td className="px-3 py-2">

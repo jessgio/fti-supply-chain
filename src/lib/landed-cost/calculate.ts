@@ -479,6 +479,8 @@ export interface LandedPoLine {
 export interface LandedPo {
   id: string;
   number: string;
+  /** Order date. A purchase ordered after the batch is not a cost of that batch. */
+  orderDate?: string | null;
   supplierName: string;
   currency: string;
   invoiceTotal: number;
@@ -525,9 +527,34 @@ export interface LandedShipment {
 
 export interface LandedFormula {
   productSkuId: string;
+  /** Ledger extract id. Falls back to extractSkuId in tests. */
+  extractId?: string;
   extractSkuId: string;
+  /** Every SKU that is this extract, including a purchase code that differs from the formula code. */
+  purchaseSkuIds?: string[];
+  /** Codes and names used to recognise a delivery note for this extract. */
+  matchTokens?: string[];
   extractName: string;
   kgPerUnit: number;
+  /** First production date this version applies. Omitted versions apply to every date. */
+  effectiveFrom?: string;
+}
+
+export interface ExtractSourcingChoice {
+  fgPoLineId: string;
+  extractKey: string;
+  source: "fti" | "manufacturer";
+}
+
+export interface ExtractLotAllocation {
+  fgPoLineId: string;
+  extractPoLineId: string;
+  kg: number;
+}
+
+export interface ExtractDeliveryHint {
+  poId: string;
+  tokens: string[];
 }
 
 export interface PackagingAllocation {
@@ -548,6 +575,12 @@ export interface LandedWorld {
   deliveryNotes: DeliveryNoteInput[];
   /** Pieces of a packaging line assigned to a finished-good run. */
   allocations?: PackagingAllocation[];
+  /** Explicit FTI or manufacturer supply for one extract on a finished-good line. */
+  extractSourcing?: ExtractSourcingChoice[];
+  /** Kilograms of a specific extract purchase assigned to a finished-good line. */
+  extractAllocations?: ExtractLotAllocation[];
+  /** Extract sent to the manufacturer for a finished-good order. */
+  extractDeliveries?: ExtractDeliveryHint[];
 }
 
 export interface ExtractDrill {
@@ -1161,46 +1194,215 @@ function partSurveyor(
   );
 }
 
-function extractRate(
-  extractSkuId: string,
+function formulaKey(formula: LandedFormula): string {
+  return formula.extractId || formula.extractSkuId;
+}
+
+function formulaSkuIds(formula: LandedFormula): Set<string> {
+  const ids = formula.purchaseSkuIds?.length
+    ? formula.purchaseSkuIds
+    : [formula.extractSkuId];
+  return new Set(ids);
+}
+
+function formulaTokens(formula: LandedFormula): Set<string> {
+  const tokens = new Set(
+    (formula.matchTokens ?? [formula.extractName]).map((token) =>
+      token.trim().toLowerCase().replace(/\s+/g, " "),
+    ),
+  );
+  tokens.delete("");
+  return tokens;
+}
+
+function formulasAt(productSkuId: string, asOf: string, world: LandedWorld): LandedFormula[] {
+  const chosen = new Map<string, LandedFormula>();
+  for (const formula of world.formulas) {
+    if (formula.productSkuId !== productSkuId) continue;
+    const from = formula.effectiveFrom ?? "2000-01-01";
+    if (from > asOf) continue;
+    const key = formulaKey(formula);
+    const current = chosen.get(key);
+    const currentFrom = current?.effectiveFrom ?? "2000-01-01";
+    if (!current || from >= currentFrom) chosen.set(key, formula);
+  }
+  return [...chosen.values()];
+}
+
+interface ExtractContribution {
+  kg: number;
+  idrPerKg: number;
+  basis: CostBasis;
+  poNumber: string;
+  poLineId: string;
+}
+
+function receivedKgBy(line: LandedPoLine, asOf: string): number {
+  return line.receipts
+    .filter((receipt) => receipt.qty > 0 && onOrBefore(receipt.date, asOf))
+    .reduce((sum, receipt) => sum + receipt.qty, 0);
+}
+
+function extractContributions(
+  skuIds: Set<string>,
   asOf: string,
   economics: Map<string, LineEconomics>,
   world: LandedWorld,
-): { rate: number | null; label: string } {
-  const contributions: Array<{ idr: number; kg: number; basis: CostBasis }> = [];
+): { rows: ExtractContribution[]; purchased: boolean } {
+  const rows: ExtractContribution[] = [];
+  let purchased = false;
   for (const po of world.pos) {
+    if (po.orderDate && po.orderDate > asOf) continue;
     for (const line of po.lines) {
-      if (line.skuId !== extractSkuId) continue;
+      if (!skuIds.has(line.skuId)) continue;
+      purchased = true;
       const cost = economics.get(line.id);
       if (!cost || cost.perPiece == null || !(line.costQty > 0)) continue;
-      const kg = line.receipts
-        .filter((receipt) => receipt.qty > 0 && onOrBefore(receipt.date, asOf))
-        .reduce((sum, receipt) => sum + receipt.qty, 0);
-      if (cost.basis === "not_paid") {
-        contributions.push({
-          idr: cost.perPiece * (kg > 0 ? kg : line.costQty),
-          kg: kg > 0 ? kg : line.costQty,
-          basis: "not_paid",
-        });
-        continue;
-      }
+      const kg = receivedKgBy(line, asOf);
       if (!(kg > 0)) continue;
-      const lineIdr = cost.perPiece * line.costQty;
-      contributions.push({ idr: lineIdr, kg, basis: cost.basis });
+      rows.push({
+        kg,
+        idrPerKg: cost.perPiece,
+        basis: cost.basis,
+        poNumber: po.number,
+        poLineId: line.id,
+      });
     }
   }
-  if (contributions.length === 0) {
-    return { rate: null, label: "Extract has not been purchased." };
+  return { rows, purchased };
+}
+
+function averageExtractRate(
+  rows: ExtractContribution[],
+  name: string,
+  asOf: string,
+  purchased: boolean,
+): { rate: number | null; label: string } {
+  if (rows.length === 0) {
+    return {
+      rate: null,
+      label: purchased
+        ? `${name} had not been received by ${asOf}.`
+        : `${name} has not been purchased.`,
+    };
   }
-  const kg = contributions.reduce((sum, row) => sum + row.kg, 0);
-  const idr = contributions.reduce((sum, row) => sum + row.idr, 0);
-  if (!(kg > 0)) return { rate: null, label: "Extract has not been received." };
-  const unpaid = contributions.every((row) => row.basis === "not_paid");
+  const kg = rows.reduce((sum, row) => sum + row.kg, 0);
+  const idr = rows.reduce((sum, row) => sum + row.idrPerKg * row.kg, 0);
+  const unpaid = rows.every((row) => row.basis === "not_paid");
   return {
     rate: roundMoney(idr / kg),
     label: unpaid
-      ? "Not paid. Rate uses the order price per kilogram."
-      : `Rupiah paid divided by kilograms received on or before ${asOf}.`,
+      ? `Not paid. ${name} uses the order price per kilogram received on or before ${asOf}.`
+      : `Average of ${name} purchases received on or before ${asOf}.`,
+  };
+}
+
+function sourcingFor(
+  fgPoLineId: string,
+  poId: string,
+  formula: LandedFormula,
+  world: LandedWorld,
+): "fti" | "manufacturer" | "unknown" {
+  const key = formulaKey(formula);
+  const choice = (world.extractSourcing ?? []).find(
+    (row) => row.fgPoLineId === fgPoLineId && row.extractKey === key,
+  );
+  if (choice) return choice.source;
+  const tokens = formulaTokens(formula);
+  const delivered = (world.extractDeliveries ?? []).some(
+    (hint) =>
+      hint.poId === poId &&
+      hint.tokens.some((token) => tokens.has(token.trim().toLowerCase().replace(/\s+/g, " "))),
+  );
+  return delivered ? "fti" : "unknown";
+}
+
+function costOneExtract(
+  formula: LandedFormula,
+  fgPoLineId: string,
+  poId: string,
+  asOf: string,
+  economics: Map<string, LineEconomics>,
+  world: LandedWorld,
+): ExtractDrill {
+  const name = formula.extractName;
+  const source = sourcingFor(fgPoLineId, poId, formula, world);
+  if (source === "unknown") {
+    return {
+      extractSkuId: formulaKey(formula),
+      name,
+      kgPerUnit: formula.kgPerUnit,
+      ratePerKg: null,
+      idrPerPiece: null,
+      label: `Choose whether FTI or the manufacturer supplied ${name}.`,
+    };
+  }
+  if (source === "manufacturer") {
+    return {
+      extractSkuId: formulaKey(formula),
+      name,
+      kgPerUnit: formula.kgPerUnit,
+      ratePerKg: 0,
+      idrPerPiece: 0,
+      label: "Included in manufacturer price.",
+    };
+  }
+
+  const skuIds = formulaSkuIds(formula);
+  const { rows, purchased } = extractContributions(skuIds, asOf, economics, world);
+  const knownLots = (world.extractAllocations ?? []).filter((row) => row.fgPoLineId === fgPoLineId);
+  const allocatedToThisExtract = knownLots.filter((row) => {
+    for (const po of world.pos) {
+      const line = po.lines.find((item) => item.id === row.extractPoLineId);
+      if (line && skuIds.has(line.skuId)) return true;
+    }
+    return false;
+  });
+
+  if (allocatedToThisExtract.length > 0) {
+    let kg = 0;
+    let idr = 0;
+    const numbers = new Set<string>();
+    for (const allocation of allocatedToThisExtract) {
+      const lot = rows.find((row) => row.poLineId === allocation.extractPoLineId);
+      const fallback = world.pos
+        .flatMap((po) => po.lines.map((line) => ({ po, line })))
+        .find((item) => item.line.id === allocation.extractPoLineId);
+      const cost = fallback ? economics.get(fallback.line.id) : undefined;
+      if (!lot && (!cost || cost.perPiece == null)) {
+        return {
+          extractSkuId: formulaKey(formula),
+          name,
+          kgPerUnit: formula.kgPerUnit,
+          ratePerKg: null,
+          idrPerPiece: null,
+          label: `${name} is allocated from a lot with no price.`,
+        };
+      }
+      const rate = lot?.idrPerKg ?? cost?.perPiece ?? 0;
+      kg += allocation.kg;
+      idr += rate * allocation.kg;
+      numbers.add(lot?.poNumber ?? fallback?.po.number ?? "a purchase");
+    }
+    const rate = kg > 0 ? roundMoney(idr / kg) : null;
+    return {
+      extractSkuId: formulaKey(formula),
+      name,
+      kgPerUnit: formula.kgPerUnit,
+      ratePerKg: rate,
+      idrPerPiece: rate == null ? null : roundMoney(rate * formula.kgPerUnit),
+      label: `Allocated from ${[...numbers].join(", ")}.`,
+    };
+  }
+
+  const average = averageExtractRate(rows, name, asOf, purchased);
+  return {
+    extractSkuId: formulaKey(formula),
+    name,
+    kgPerUnit: formula.kgPerUnit,
+    ratePerKg: average.rate,
+    idrPerPiece: average.rate == null ? null : roundMoney(average.rate * formula.kgPerUnit),
+    label: average.label,
   };
 }
 
@@ -1536,11 +1738,11 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
         surveyor = own?.surveyor ?? cell(0, "none", "No surveyor fee.");
       }
 
-      const formulas = world.formulas.filter((formula) => formula.productSkuId === sku.id);
+      const formulas = asOf ? formulasAt(sku.id, asOf, world) : formulasAt(sku.id, "9999-12-31", world);
       const extracts: ExtractDrill[] = formulas.map((formula) => {
         if (!asOf) {
           return {
-            extractSkuId: formula.extractSkuId,
+            extractSkuId: formulaKey(formula),
             name: formula.extractName,
             kgPerUnit: formula.kgPerUnit,
             ratePerKg: null,
@@ -1548,16 +1750,7 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
             label: "This run has not been received.",
           };
         }
-        const rate = extractRate(formula.extractSkuId, asOf, economics, world);
-        return {
-          extractSkuId: formula.extractSkuId,
-          name: formula.extractName,
-          kgPerUnit: formula.kgPerUnit,
-          ratePerKg: rate.rate,
-          idrPerPiece:
-            rate.rate == null ? null : roundMoney(rate.rate * formula.kgPerUnit),
-          label: rate.label,
-        };
+        return costOneExtract(formula, line.id, po.id, asOf, economics, world);
       });
       const extract = formulas.length === 0
         ? cell(0, "none", "No extract formula for this product.")

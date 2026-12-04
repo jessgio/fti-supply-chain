@@ -21,6 +21,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     const patch: {
       extract_id?: string;
       extract_kg_per_unit?: number;
+      effective_from?: string | null;
       notes?: string | null;
     } = {};
 
@@ -32,6 +33,13 @@ export async function PATCH(request: Request, context: RouteContext) {
         );
       }
       patch.extract_id = body.extract_id.trim();
+    }
+    if (body.effective_from !== undefined) {
+      const date = String(body.effective_from ?? "").slice(0, 10);
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return NextResponse.json({ error: "Use a valid effective date." }, { status: 400 });
+      }
+      patch.effective_from = date || "2000-01-01";
     }
     if (body.extract_kg_per_unit !== undefined) {
       const kg = Number(body.extract_kg_per_unit);

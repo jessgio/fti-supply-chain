@@ -1790,6 +1790,8 @@ export interface ProductExtractFormula {
   extract_item_no: string;
   extract_name: string | null;
   extract_kg_per_unit: number;
+  /** First production date this kg per piece applies. */
+  effective_from?: string;
   notes: string | null;
   created_at?: string;
   updated_at?: string;
@@ -1799,6 +1801,7 @@ export interface ProductExtractFormulaInput {
   product_sku_id: string;
   extract_id: string;
   extract_kg_per_unit: number;
+  effective_from?: string | null;
   notes?: string | null;
 }
 
