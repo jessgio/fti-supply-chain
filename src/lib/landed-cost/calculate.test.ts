@@ -332,15 +332,47 @@ test("historical shipping is ignored when a payment request exists", () => {
   assert.equal(cream.batches[0]!.shipping.idrPerPiece, 100);
 });
 
-test("a local delivery has no shipping charge unless a bill is logged", () => {
+test("a local finished-good delivery is a note until a bill is logged", () => {
   const input = world();
-  input.shipments[0]!.shipmentType = "local";
-  input.shipments[0]!.number = "SH-LOC-KBE-20260806-001";
-  input.historicalInvoices = [];
+  input.shipments.push({
+    id: "local-fg",
+    number: "SH-LOC-FG",
+    shipmentType: "local",
+    deliveryDate: "2026-09-01",
+    paymentRequests: [],
+    lines: [{ id: "fg-ship", poLineId: "fill-line", quantity: 10, grossWeightKg: null }],
+  });
+  const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
+  assert.equal(cream.batches[0]!.shipping.idrPerPiece, 40);
+  assert.equal(cream.batches[0]!.landedPerPiece, 10645);
+  assert.match(cream.batches[0]!.shipping.note ?? "", /Shipping not logged yet \(SH-LOC-FG\)/);
+
+  input.historicalInvoices.push({
+    id: "free",
+    shipmentId: "local-fg",
+    poId: null,
+    invoiceNumber: "FREE",
+    amount: 0,
+    currency: "IDR",
+    exchangeRate: null,
+  });
+  const cleared = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
+  assert.equal(cleared.batches[0]!.shipping.note, undefined);
+  assert.equal(cleared.batches[0]!.shipping.idrPerPiece, 40);
+  assert.doesNotMatch(cleared.batches[0]!.shipping.label, /not logged yet/);
+});
+
+test("a zero shipping invoice is a real no-charge and clears a packaging gap", () => {
+  const input = world();
+  input.shipments[0]!.number = "SH-SEA-KH9-20260701-001";
+  input.shipments[0]!.lines.forEach((line) => {
+    line.grossWeightKg = null;
+  });
+  input.historicalInvoices[0]!.amount = 0;
   const cream = buildLandedCosts(input).find((product) => product.skuId === "cream")!;
   assert.equal(cream.batches[0]!.shipping.idrPerPiece, 0);
   assert.match(cream.batches[0]!.shipping.label, /No shipping charge/);
-  assert.doesNotMatch(cream.batches[0]!.shipping.label, /not logged/);
+  assert.doesNotMatch(cream.batches[0]!.shipping.label, /Gross weight/);
 });
 
 test("a shipment invoice with missing weight names the shipment", () => {

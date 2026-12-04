@@ -201,6 +201,7 @@ export function ShippingInvoicesManager() {
             value={form.amount}
             onChange={(event) => setForm({ ...form, amount: event.target.value })}
           />
+          <span className="mt-1 block text-xs text-stone-500">Use 0 when there is no charge.</span>
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-stone-600">Currency</span>

@@ -19,10 +19,17 @@ function rupiah(value: number | null): string {
 }
 
 function Cell({ cell }: { cell: CostCell }) {
+  const pending = cell.basis === "pending";
   return (
     <div>
-      <div className="tabular-nums">{rupiah(cell.idrPerPiece)}</div>
-      {cell.basis !== "paid" && cell.basis !== "none" ? (
+      {pending ? null : <div className="tabular-nums">{rupiah(cell.idrPerPiece)}</div>}
+      {pending ? (
+        <div className="text-[11px] leading-4 text-stone-500">{cell.label}</div>
+      ) : null}
+      {cell.note ? (
+        <div className="mt-0.5 text-[11px] leading-4 text-stone-500">{cell.note}</div>
+      ) : null}
+      {!pending && cell.basis !== "paid" && cell.basis !== "none" ? (
         <div className="mt-0.5 text-[11px] leading-4 text-amber-800">{cell.label}</div>
       ) : null}
     </div>
