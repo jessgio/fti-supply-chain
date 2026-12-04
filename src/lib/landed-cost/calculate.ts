@@ -15,12 +15,15 @@ export type CostBasis =
   | "not_paid"
   | "missing_fx"
   | "none"
-  | "gap";
+  | "gap"
+  | "pending";
 
 export interface CostCell {
   idrPerPiece: number | null;
   basis: CostBasis;
   label: string;
+  /** Soft reminder. It is not a confirmed zero and does not block the total. */
+  note?: string;
 }
 
 export interface GoodsPayment {
@@ -52,7 +55,7 @@ export interface ShippingLineInput {
 }
 
 export interface ShippingAllocation {
-  source: "payment_request" | "historical_invoice" | "none";
+  source: "payment_request" | "historical_invoice" | "pending" | "none";
   duplicate: boolean;
   /** Null when the bill cannot be split. */
   lineIdr: Record<string, number | null>;
@@ -508,6 +511,8 @@ export interface HistoricalShippingInvoice {
 export interface LandedShipment {
   id: string;
   number: string;
+  /** Sea and air carry import freight. Local manufacturer delivery is free unless a bill is logged. */
+  shipmentType?: "sea" | "air" | "local";
   deliveryDate: string;
   /** Shipping payment requests. Tax requests are omitted by the caller. */
   paymentRequests: Array<{
@@ -651,10 +656,10 @@ function shipmentLineId(line: LandedShipmentLine): string {
 
 function nameShippingGap(gap: string, shipmentNumber: string): string {
   if (gap.startsWith("Gross weight")) {
-    return `Gross weight is missing on shipment ${shipmentNumber}, so its shipping bill was not split.`;
+    return `Gross weight is missing on ${shipmentNumber}.`;
   }
   if (gap === "Shipping invoice not logged.") {
-    return `Shipping invoice not logged for shipment ${shipmentNumber}.`;
+    return `Shipping invoice not logged for ${shipmentNumber}.`;
   }
   if (gap === "Shipment has no pieces.") {
     return `Shipment ${shipmentNumber} has no pieces to split a shipping bill across.`;
@@ -750,7 +755,8 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
     }
 
     if (manuals.length > 0) {
-      const allocation = manualGap
+      const explicitZero = manualGap == null && manualTotal === 0;
+      const allocation = manualGap || explicitZero
         ? null
         : allocateShipmentShipping({
             paymentRequestIdr: null,
@@ -771,8 +777,8 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
           skuId: lineSku.get(line.poLineId) ?? "",
           quantity: line.quantity,
           deliveryDate: shipment.deliveryDate,
-          shippingIdr: manualGap ? null : (allocation?.lineIdr[itemId] ?? null),
-          gap: manualGap ?? allocation?.gap ?? null,
+          shippingIdr: manualGap ? null : explicitZero ? 0 : (allocation?.lineIdr[itemId] ?? null),
+          gap: explicitZero ? null : (manualGap ?? allocation?.gap ?? null),
           duplicate: false,
           source: "historical_invoice",
         });
@@ -781,18 +787,25 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
     }
 
     for (const line of shipment.lines) {
+      const skuId = lineSku.get(line.poLineId) ?? "";
+      const sku = world.skus.find((row) => row.id === skuId);
+      const localFinishedGood =
+        shipment.shipmentType === "local" &&
+        !!sku &&
+        !sku.isPackaging &&
+        !sku.isExtract;
       resolved.push({
         shipmentId: shipment.id,
         shipmentNumber: shipment.number,
         shipmentItemId: shipmentLineId(line),
         poLineId: line.poLineId,
-        skuId: lineSku.get(line.poLineId) ?? "",
+        skuId,
         quantity: line.quantity,
         deliveryDate: shipment.deliveryDate,
         shippingIdr: null,
         gap: null,
         duplicate: false,
-        source: "none",
+        source: localFinishedGood ? "pending" : "none",
       });
     }
   }
@@ -806,7 +819,7 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
       if (linePo.get(line.poLineId) !== poId) return false;
       if (shipmentHasPayment.has(line.shipmentId)) return false;
       if (shipmentHasManual.has(line.shipmentId)) return false;
-      return line.source === "none";
+      return line.source === "none" || line.source === "pending";
     });
     const blocked = resolved.some(
       (line) =>
@@ -849,6 +862,12 @@ function resolveShipping(world: LandedWorld, lineSku: Map<string, string>, lineP
         line.shippingIdr = null;
         continue;
       }
+      if (!(idr > 0)) {
+        line.source = "historical_invoice";
+        line.gap = null;
+        line.shippingIdr = 0;
+        continue;
+      }
       const key = `${line.shipmentId}:${line.poLineId}`;
       line.source = "historical_invoice";
       line.gap = allocation?.gap ?? null;
@@ -889,19 +908,30 @@ function averageShipping(
       label: "No shipment of this part on or before this run.",
     };
   }
-  const blocked = relevant.find((line) => line.gap || line.shippingIdr == null);
+  const pending = relevant.filter((line) => line.source === "pending");
+  const priced = relevant.filter((line) => line.source !== "pending");
+  if (priced.length === 0 && pending.length > 0) {
+    const numbers = [...new Set(pending.map((line) => line.shipmentNumber))].join(", ");
+    return {
+      perPiece: null,
+      gap: null,
+      duplicate: false,
+      label: `Shipping not logged yet (${numbers}).`,
+    };
+  }
+  const blocked = priced.find((line) => line.gap || line.shippingIdr == null);
   if (blocked) {
     return {
       perPiece: null,
       gap: blocked.gap,
-      duplicate: relevant.some((line) => line.duplicate),
+      duplicate: priced.some((line) => line.duplicate),
       label: blocked.gap ?? "Shipping is incomplete.",
     };
   }
-  const qty = relevant.reduce((sum, line) => sum + line.quantity, 0);
-  const idr = relevant.reduce((sum, line) => sum + (line.shippingIdr ?? 0), 0);
-  const duplicate = relevant.some((line) => line.duplicate);
-  const source = relevant.some((line) => line.source === "payment_request")
+  const qty = priced.reduce((sum, line) => sum + line.quantity, 0);
+  const idr = priced.reduce((sum, line) => sum + (line.shippingIdr ?? 0), 0);
+  const duplicate = priced.some((line) => line.duplicate);
+  const source = priced.some((line) => line.source === "payment_request")
     ? "shipping payment request"
     : "historical shipping invoice";
   const duplicateNote = duplicate
@@ -911,8 +941,23 @@ function averageShipping(
     perPiece: qty > 0 ? roundMoney(idr / qty) : null,
     gap: null,
     duplicate,
-    label: `Shipping from the ${source}, split by gross weight.${duplicateNote}`,
+    label:
+      idr === 0
+        ? "No shipping charge."
+        : `Shipping from the ${source}, split by gross weight.${duplicateNote}`,
   };
+}
+
+function localDeliveryNote(poLineId: string, lines: ResolvedShippingLine[]): string | undefined {
+  const numbers = [
+    ...new Set(
+      lines
+        .filter((line) => line.poLineId === poLineId && line.source === "pending")
+        .map((line) => line.shipmentNumber),
+    ),
+  ];
+  if (numbers.length === 0) return undefined;
+  return `Shipping not logged yet (${numbers.join(", ")}).`;
 }
 
 interface LineEconomics {
@@ -1480,8 +1525,12 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
         );
         shippingDuplicate = ownShip.duplicate;
         shippingCell = cell(
-          ownShip.perPiece,
-          ownShip.perPiece == null ? "gap" : "paid",
+          ownShip.label.startsWith("Shipping not logged yet") ? null : ownShip.perPiece,
+          ownShip.label.startsWith("Shipping not logged yet")
+            ? "pending"
+            : ownShip.perPiece == null
+              ? "gap"
+              : "paid",
           ownShip.label,
         );
         surveyor = own?.surveyor ?? cell(0, "none", "No surveyor fee.");
@@ -1523,10 +1572,22 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
             cell(null, "gap", "Extract cost is missing."),
           );
 
+      const deliveryNote = localDeliveryNote(line.id, shipping);
+      if (deliveryNote && shippingCell.basis !== "pending") {
+        shippingCell = { ...shippingCell, note: deliveryNote };
+      }
+
       const components = [purchase, shippingCell, surveyor, extract, filling];
-      const landed = components.some((item) => item.idrPerPiece == null)
+      const landed = components.some(
+        (item) => item.basis !== "pending" && item.idrPerPiece == null,
+      )
         ? null
-        : roundMoney(components.reduce((sum, item) => sum + (item.idrPerPiece ?? 0), 0));
+        : roundMoney(
+            components.reduce(
+              (sum, item) => sum + (item.basis === "pending" ? 0 : (item.idrPerPiece ?? 0)),
+              0,
+            ),
+          );
 
       const batch: BatchCost = {
         id: line.id,

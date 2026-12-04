@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { RecordCombobox } from "@/components/search/record-combobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
@@ -276,34 +277,32 @@ export function PackagingAllocationPanel({
       <div className="grid gap-2 sm:grid-cols-4">
         <label className="block text-sm sm:col-span-2">
           <span className="mb-1 block text-stone-600">Packaging line</span>
-          <select
-            className="w-full rounded-lg border border-stone-300 px-3 py-2"
+          <RecordCombobox
+            options={sources.map((source) => ({
+              id: sourceIdentity(source),
+              label: `${source.label} · buffer ${pieces(source.buffer_qty)}`,
+            }))}
             value={sourceKey}
-            onChange={(event) => setSourceKey(event.target.value)}
-          >
-            <option value="">Choose</option>
-            {sources.map((source) => (
-              <option key={sourceIdentity(source)} value={sourceIdentity(source)}>
-                {source.label} · buffer {pieces(source.buffer_qty)}
-              </option>
-            ))}
-          </select>
+            onChange={setSourceKey}
+            placeholder="Paste a shipment or PO number"
+            emptyLabel="Choose a line"
+            allowEmpty={false}
+          />
         </label>
         {fgPoLineId ? null : (
           <label className="block text-sm">
             <span className="mb-1 block text-stone-600">Manufacturing run</span>
-            <select
-              className="w-full rounded-lg border border-stone-300 px-3 py-2"
+            <RecordCombobox
+              options={batches.map((batch) => ({
+                id: batch.fg_po_line_id,
+                label: batch.label,
+              }))}
               value={batchId}
-              onChange={(event) => setBatchId(event.target.value)}
-            >
-              <option value="">Choose</option>
-              {batches.map((batch) => (
-                <option key={batch.fg_po_line_id} value={batch.fg_po_line_id}>
-                  {batch.label}
-                </option>
-              ))}
-            </select>
+              onChange={setBatchId}
+              placeholder="Paste a PO number"
+              emptyLabel="Choose a run"
+              allowEmpty={false}
+            />
           </label>
         )}
         <label className="block text-sm">

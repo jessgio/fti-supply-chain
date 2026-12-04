@@ -57,6 +57,17 @@ function sanitizeFileName(name: string): string {
   return name.replace(/[^\w.\-() ]+/g, "_").slice(0, 180);
 }
 
+export function parseShippingAmount(raw: unknown): number {
+  if (raw == null || (typeof raw === "string" && raw.trim() === "")) {
+    throw new Error("Enter an amount. Use 0 when there is no charge.");
+  }
+  const amount = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error("Amount must be zero or more.");
+  }
+  return amount;
+}
+
 function cleanInput(input: ShippingInvoiceInput) {
   const shipmentId = input.shipment_id?.trim() || null;
   const poId = input.po_id?.trim() || null;
@@ -68,8 +79,8 @@ function cleanInput(input: ShippingInvoiceInput) {
   if (!invoiceNumber) throw new Error("Invoice number is required.");
   if (!vendorName) throw new Error("Forwarder or vendor is required.");
   if (!input.invoice_date) throw new Error("Invoice date is required.");
-  if (!Number.isFinite(input.amount) || input.amount <= 0) {
-    throw new Error("Amount must be greater than zero.");
+  if (!Number.isFinite(input.amount) || input.amount < 0) {
+    throw new Error("Amount must be zero or more.");
   }
   const currency = (input.currency || "IDR").trim().toUpperCase();
   if (!currency) throw new Error("Currency is required.");

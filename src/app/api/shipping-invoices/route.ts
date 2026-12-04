@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireSupplyChainAccess, requireWriteRole } from "@/lib/auth";
-import { createShippingInvoice, listShippingInvoices } from "@/lib/db/shipping-invoices";
+import {
+  createShippingInvoice,
+  listShippingInvoices,
+  parseShippingAmount,
+} from "@/lib/db/shipping-invoices";
 import { errorMessage } from "@/lib/errors";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -16,7 +20,7 @@ async function readPayload(request: Request) {
         invoice_number: String(form.get("invoice_number") ?? ""),
         invoice_date: String(form.get("invoice_date") ?? ""),
         vendor_name: String(form.get("vendor_name") ?? ""),
-        amount: Number(form.get("amount")),
+        amount: parseShippingAmount(form.get("amount")),
         currency: String(form.get("currency") ?? "IDR"),
         exchange_rate: form.get("exchange_rate")
           ? Number(form.get("exchange_rate"))
@@ -35,7 +39,7 @@ async function readPayload(request: Request) {
       invoice_number: String(body.invoice_number ?? ""),
       invoice_date: String(body.invoice_date ?? ""),
       vendor_name: String(body.vendor_name ?? ""),
-      amount: Number(body.amount),
+      amount: parseShippingAmount(body.amount),
       currency: String(body.currency ?? "IDR"),
       exchange_rate:
         body.exchange_rate == null || body.exchange_rate === ""
