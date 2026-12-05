@@ -120,6 +120,11 @@ const links: NavItem[] = [
         roles: SUPPLY_CHAIN,
       },
       {
+        href: "/dashboard/historical-extract-purchases",
+        label: "Historical extracts",
+        roles: SUPPLY_CHAIN,
+      },
+      {
         href: "/dashboard/extract-inbound-delivery-notes",
         label: "Delivery notes",
         roles: SUPPLY_CHAIN,

@@ -61,7 +61,7 @@ function BatchDetail({
             <tr className="border-b border-stone-200 text-stone-500">
               <th className="py-2 pr-3 font-medium">Part</th>
               <th className="py-2 pr-3 font-medium">How it was tied</th>
-              <th className="py-2 pr-3 font-medium">Purchase</th>
+              <th className="py-2 pr-3 font-medium">Packaging</th>
               <th className="py-2 pr-3 font-medium">Shipping</th>
               <th className="py-2 font-medium">Surveyor</th>
             </tr>
@@ -211,7 +211,7 @@ export function LandedCostView() {
                       <tr className="border-b border-stone-200 text-stone-500">
                         <th className="px-4 py-2 font-medium">Run</th>
                         <th className="px-3 py-2 font-medium">Pieces</th>
-                        <th className="px-3 py-2 font-medium">Purchase</th>
+                        <th className="px-3 py-2 font-medium">Packaging</th>
                         <th className="px-3 py-2 font-medium">Shipping</th>
                         <th className="px-3 py-2 font-medium">Surveyor</th>
                         <th className="px-3 py-2 font-medium">Extract</th>

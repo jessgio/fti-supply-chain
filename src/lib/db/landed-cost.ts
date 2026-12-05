@@ -45,6 +45,27 @@ function missingSchema(error: unknown): boolean {
   return /does not exist|schema cache|effective_from/i.test(message);
 }
 
+async function fetchExtractAllocations(
+  supabase: SupabaseClient,
+): Promise<Record<string, unknown>[]> {
+  try {
+    return await fetchAll(
+      supabase,
+      "extract_batch_allocations",
+      "fg_po_line_id, extract_po_line_id, historical_extract_purchase_id, kg",
+      "created_at",
+    );
+  } catch (error) {
+    if (!missingSchema(error)) throw error;
+    return fetchAll(
+      supabase,
+      "extract_batch_allocations",
+      "fg_po_line_id, extract_po_line_id, kg",
+      "created_at",
+    );
+  }
+}
+
 async function fetchFormulas(supabase: SupabaseClient): Promise<Record<string, unknown>[]> {
   try {
     return await fetchAll(
@@ -149,7 +170,7 @@ export async function loadLandedCosts(
         "created_at",
       ),
     ]);
-  const [codeRows, nameRows, sourcingRows, extractAllocationRows, extractNoteRows] =
+  const [codeRows, nameRows, sourcingRows, extractAllocationRows, extractNoteRows, historicalExtractRows] =
     await Promise.all([
       fetchOptional(supabase, "extract_codes", "extract_id, item_code, extract_name", "item_code"),
       fetchOptional(
@@ -164,17 +185,18 @@ export async function loadLandedCosts(
         "fg_po_line_id, extract_id, source",
         "created_at",
       ),
-      fetchOptional(
-        supabase,
-        "extract_batch_allocations",
-        "fg_po_line_id, extract_po_line_id, kg",
-        "created_at",
-      ),
+      fetchExtractAllocations(supabase),
       fetchOptional(
         supabase,
         "extract_inbound_delivery_notes",
         "po_id, extract_inbound_delivery_note_lines(item_code, extract_name)",
         "delivery_date",
+      ),
+      fetchOptional(
+        supabase,
+        "historical_extract_purchases",
+        "id, extract_id, supplier_name, purchased_on, kg, amount, currency, exchange_rate",
+        "purchased_on",
       ),
     ]);
 
@@ -345,8 +367,21 @@ export async function loadLandedCosts(
     }),
     extractAllocations: extractAllocationRows.map((row) => ({
       fgPoLineId: String(row.fg_po_line_id),
-      extractPoLineId: String(row.extract_po_line_id),
+      extractPoLineId: row.extract_po_line_id ? String(row.extract_po_line_id) : null,
+      historicalPurchaseId: row.historical_extract_purchase_id
+        ? String(row.historical_extract_purchase_id)
+        : null,
       kg: num(row.kg),
+    })),
+    historicalExtractPurchases: historicalExtractRows.map((row) => ({
+      id: String(row.id),
+      extractId: String(row.extract_id),
+      supplierName: String(row.supplier_name ?? ""),
+      purchasedOn: String(row.purchased_on ?? "").slice(0, 10),
+      kg: num(row.kg),
+      amount: num(row.amount),
+      currency: String(row.currency ?? "IDR"),
+      exchangeRate: numOrNull(row.exchange_rate),
     })),
     extractDeliveries: extractNoteRows.flatMap((row) => {
       const poId = row.po_id as string | null;

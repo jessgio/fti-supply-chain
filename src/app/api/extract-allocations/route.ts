@@ -49,7 +49,10 @@ export async function POST(request: Request) {
     }
     await saveExtractAllocation(supabase, {
       fgPoLineId: String(body.fg_po_line_id ?? ""),
-      extractPoLineId: String(body.extract_po_line_id ?? ""),
+      extractPoLineId: body.extract_po_line_id ? String(body.extract_po_line_id) : null,
+      historicalPurchaseId: body.historical_extract_purchase_id
+        ? String(body.historical_extract_purchase_id)
+        : null,
       kg: Number(body.kg),
     });
     return NextResponse.json({ ok: true });

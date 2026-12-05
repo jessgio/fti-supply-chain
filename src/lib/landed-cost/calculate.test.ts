@@ -9,6 +9,44 @@ import {
   type LandedWorld,
 } from "@/lib/landed-cost/calculate";
 
+test("eflute keeps its own zero unit price beside a taxed unit box", () => {
+  const input = world();
+  const pack = input.pos.find((po) => po.id === "pack")!;
+  pack.invoiceTotal = 33216750;
+  pack.payments = [{ amount: 33216750, currency: "IDR", exchangeRate: null }];
+  const eflute = pack.lines.find((line) => line.id === "jar-line")!;
+  eflute.unitCost = 0;
+  eflute.costQty = 10500;
+  eflute.qtyOrdered = 10500;
+  eflute.receipts = [{ date: "2026-08-01", qty: 10500 }];
+  const box = pack.lines.find((line) => line.id === "cap-line")!;
+  box.unitCost = 2850;
+  box.costQty = 10500;
+  box.qtyOrdered = 10500;
+  box.receipts = [{ date: "2026-08-01", qty: 10500 }];
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.parts.find((part) => part.skuId === "jar")!.purchase.idrPerPiece, 0);
+  assert.equal(batch.parts.find((part) => part.skuId === "cap")!.purchase.idrPerPiece, 2850);
+  assert.equal(batch.purchase.idrPerPiece, 2850);
+});
+
+test("a zero unit price stays zero when another line on the order has a price", () => {
+  const cost = poGoodsCost({
+    currency: "IDR",
+    invoiceTotal: 33216750,
+    pphAmount: 0,
+    lines: [
+      { id: "eflute", costQty: 10500, unitCost: 0 },
+      { id: "box", costQty: 10500, unitCost: 2850 },
+    ],
+    payments: [{ amount: 33216750, currency: "IDR", exchangeRate: null }],
+  });
+
+  assert.equal(cost.perPiece.eflute, 0);
+  assert.equal(cost.lineIdr.eflute, 0);
+  assert.equal(cost.lineIdr.box, 33216750);
+});
+
 test("withholding is excluded from purchase cost", () => {
   const cost = poGoodsCost({
     currency: "IDR",
@@ -595,6 +633,26 @@ test("an allocated extract lot uses that lot's price and a later formula version
   assert.equal(batch.extracts[0]!.ratePerKg, 2000);
   assert.match(batch.extracts[0]!.label, /Allocated from PO-EXT-2/);
   assert.equal(batch.extract.idrPerPiece, 40);
+});
+
+test("a historical extract purchase joins the received-on-or-before average", () => {
+  const input = world();
+  input.formulas = input.formulas.map((formula) => ({ ...formula, extractId: "extract" }));
+  input.historicalExtractPurchases = [
+    {
+      id: "hist",
+      extractId: "extract",
+      supplierName: "Old supplier",
+      purchasedOn: "2026-01-01",
+      kg: 2,
+      amount: 4000,
+      currency: "IDR",
+      exchangeRate: null,
+    },
+  ];
+  const batch = buildLandedCosts(input).find((product) => product.skuId === "cream")!.batches[0]!;
+  assert.equal(batch.extracts[0]!.ratePerKg, 1250);
+  assert.match(batch.extracts[0]!.label, /historical purchase/i);
 });
 
 test("a purchase ordered after the batch is not treated as already bought", () => {
