@@ -23,7 +23,10 @@ export function ExtractSourcingPanel({
     setEditor(data);
     const next: Record<string, string> = {};
     for (const allocation of (data.allocations ?? []) as ExtractBatchEditor["allocations"]) {
-      next[allocation.extractPoLineId] = String(allocation.kg);
+      const key = allocation.historicalPurchaseId
+        ? `hist:${allocation.historicalPurchaseId}`
+        : allocation.extractPoLineId;
+      if (key) next[key] = String(allocation.kg);
     }
     setKg(next);
   }, [fgPoLineId]);
@@ -38,7 +41,10 @@ export function ExtractSourcingPanel({
         setEditor(data);
         const next: Record<string, string> = {};
         for (const allocation of (data.allocations ?? []) as ExtractBatchEditor["allocations"]) {
-          next[allocation.extractPoLineId] = String(allocation.kg);
+          const key = allocation.historicalPurchaseId
+            ? `hist:${allocation.historicalPurchaseId}`
+            : allocation.extractPoLineId;
+          if (key) next[key] = String(allocation.kg);
         }
         setKg(next);
       })
@@ -73,11 +79,15 @@ export function ExtractSourcingPanel({
     onSaved?.();
   }
 
-  async function saveLot(poLineId: string) {
+  async function saveLot(lot: ExtractBatchEditor["lots"][number]) {
     setError(null);
-    const amount = Number(kg[poLineId]);
+    const amount = Number(kg[lot.key]);
     if (!(amount > 0)) {
-      const existing = editor?.allocations.find((row) => row.extractPoLineId === poLineId);
+      const existing = editor?.allocations.find(
+        (row) =>
+          row.extractPoLineId === lot.poLineId &&
+          row.historicalPurchaseId === lot.historicalPurchaseId,
+      );
       if (!existing) return;
       const res = await fetch(`/api/extract-allocations/${existing.id}`, { method: "DELETE" });
       const data = await res.json();
@@ -91,7 +101,8 @@ export function ExtractSourcingPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fg_po_line_id: fgPoLineId,
-          extract_po_line_id: poLineId,
+          extract_po_line_id: lot.poLineId,
+          historical_extract_purchase_id: lot.historicalPurchaseId,
           kg: amount,
         }),
       });
@@ -154,9 +165,9 @@ export function ExtractSourcingPanel({
               ) : (
                 <ul className="mt-2 space-y-2">
                   {lots.map((lot) => (
-                    <li key={lot.poLineId} className="flex flex-wrap items-center gap-2 text-sm">
+                    <li key={lot.key} className="flex flex-wrap items-center gap-2 text-sm">
                       <span className="min-w-0 flex-1 text-stone-700">
-                        {lot.poNumber}: {lot.receivedKg} kg received, {lot.allocatedKg} kg allocated
+                        {lot.label}: {lot.receivedKg} kg received, {lot.allocatedKg} kg allocated
                         {lot.unitCost ? `, ${lot.unitCost} ${lot.currency}/kg` : ""}
                       </span>
                       <Input
@@ -165,12 +176,12 @@ export function ExtractSourcingPanel({
                         min="0"
                         step="any"
                         placeholder="kg"
-                        value={kg[lot.poLineId] ?? ""}
+                        value={kg[lot.key] ?? ""}
                         onChange={(event) =>
-                          setKg((current) => ({ ...current, [lot.poLineId]: event.target.value }))
+                          setKg((current) => ({ ...current, [lot.key]: event.target.value }))
                         }
                       />
-                      <Button type="button" size="sm" onClick={() => void saveLot(lot.poLineId)}>
+                      <Button type="button" size="sm" onClick={() => void saveLot(lot)}>
                         Save kg
                       </Button>
                     </li>

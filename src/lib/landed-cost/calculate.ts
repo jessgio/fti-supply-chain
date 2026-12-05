@@ -555,8 +555,20 @@ export interface ExtractSourcingChoice {
 
 export interface ExtractLotAllocation {
   fgPoLineId: string;
-  extractPoLineId: string;
+  extractPoLineId?: string | null;
+  historicalPurchaseId?: string | null;
   kg: number;
+}
+
+export interface HistoricalExtractPurchase {
+  id: string;
+  extractId: string;
+  supplierName: string;
+  purchasedOn: string;
+  kg: number;
+  amount: number;
+  currency: string;
+  exchangeRate: number | null;
 }
 
 export interface ExtractDeliveryHint {
@@ -588,6 +600,8 @@ export interface LandedWorld {
   extractAllocations?: ExtractLotAllocation[];
   /** Extract sent to the manufacturer for a finished-good order. */
   extractDeliveries?: ExtractDeliveryHint[];
+  /** Opening extract stock bought before purchases were recorded in the dashboard. */
+  historicalExtractPurchases?: HistoricalExtractPurchase[];
 }
 
 export interface ExtractDrill {
@@ -1080,10 +1094,44 @@ function weightedReceiptAverage(
   return { perPiece: qty > 0 ? roundMoney(idr / qty) : null, basis };
 }
 
+function poOfLine(
+  world: LandedWorld,
+  lineId: string,
+): { po: LandedPo; line: LandedPoLine } | null {
+  for (const po of world.pos) {
+    const line = po.lines.find((item) => item.id === lineId);
+    if (line) return { po, line };
+  }
+  return null;
+}
+
+/** The line's own unit price in rupiah. A zero price stays zero. */
+function packagingUnitPrice(
+  po: LandedPo,
+  line: LandedPoLine,
+): { perPiece: number | null; basis: CostBasis } {
+  const unit = Number.isFinite(line.unitCost) && line.unitCost > 0 ? line.unitCost : 0;
+  const paid = po.payments.some((payment) => payment.amount > 0);
+  const basis: CostBasis = paid ? "paid" : "not_paid";
+  if (unit === 0) return { perPiece: 0, basis };
+  const currency = po.currency || "IDR";
+  if (currency === "IDR") return { perPiece: roundMoney(unit), basis };
+  let amount = 0;
+  let idr = 0;
+  for (const payment of po.payments) {
+    if (!(payment.amount > 0) || payment.exchangeRate == null || !(payment.exchangeRate > 0)) {
+      continue;
+    }
+    amount += payment.amount;
+    idr += payment.amount * payment.exchangeRate;
+  }
+  if (!(amount > 0)) return { perPiece: null, basis: "missing_fx" };
+  return { perPiece: roundMoney(unit * (idr / amount)), basis };
+}
+
 function partPurchase(
   skuId: string,
   asOf: string,
-  economics: Map<string, LineEconomics>,
   world: LandedWorld,
   coverQty: number | null,
 ): CostCell {
@@ -1098,23 +1146,22 @@ function partPurchase(
   for (const po of world.pos) {
     for (const line of po.lines) {
       if (line.skuId !== skuId) continue;
-      const cost = economics.get(line.id);
-      if (!cost) continue;
+      const price = packagingUnitPrice(po, line);
       const received = line.receipts.filter(
         (receipt) => receipt.qty > 0 && onOrBefore(receipt.date, asOf),
       );
       if (received.length === 0) {
         unreceived.push({
-          perPiece: cost.perPiece,
-          basis: cost.basis,
+          perPiece: price.perPiece,
+          basis: price.basis,
           qty: line.costQty,
         });
         continue;
       }
       for (const receipt of received) {
         lots.push({
-          perPiece: cost.perPiece,
-          basis: cost.basis,
+          perPiece: price.perPiece,
+          basis: price.basis,
           qty: receipt.qty,
           date: receipt.date,
           poNumber: po.number,
@@ -1159,7 +1206,11 @@ function partPurchase(
     : coverQty != null && coverQty > 0
       ? `Pieces named on the delivery note, costed from ${poNumbers || "the newest receipts"} received on or before ${asOf}.`
       : `Average of this part received on or before ${asOf}.`;
-  return cell(averaged.perPiece, averaged.basis, `${timing} ${basisLabel}`);
+  return cell(
+    averaged.perPiece,
+    averaged.basis,
+    `${timing} ${basisLabel} Uses the purchase order unit price.`,
+  );
 }
 
 function partSurveyor(
@@ -1242,6 +1293,7 @@ interface ExtractContribution {
   basis: CostBasis;
   poNumber: string;
   poLineId: string;
+  historical?: boolean;
 }
 
 function receivedKgBy(line: LandedPoLine, asOf: string): number {
@@ -1277,6 +1329,39 @@ function extractContributions(
     }
   }
   return { rows, purchased };
+}
+
+function historicalIdr(purchase: HistoricalExtractPurchase): number | null {
+  if (!(purchase.kg > 0) || !(purchase.amount >= 0)) return null;
+  const currency = purchase.currency || "IDR";
+  if (currency === "IDR") return purchase.amount;
+  if (purchase.exchangeRate != null && purchase.exchangeRate > 0) {
+    return purchase.amount * purchase.exchangeRate;
+  }
+  return null;
+}
+
+function historicalExtractRows(
+  extractId: string | undefined,
+  asOf: string,
+  world: LandedWorld,
+): ExtractContribution[] {
+  if (!extractId) return [];
+  const rows: ExtractContribution[] = [];
+  for (const purchase of world.historicalExtractPurchases ?? []) {
+    if (purchase.extractId !== extractId || purchase.purchasedOn > asOf) continue;
+    const idr = historicalIdr(purchase);
+    if (idr == null) continue;
+    rows.push({
+      kg: purchase.kg,
+      idrPerKg: roundMoney(idr / purchase.kg),
+      basis: "paid",
+      poNumber: `Historical ${purchase.supplierName}`,
+      poLineId: purchase.id,
+      historical: true,
+    });
+  }
+  return rows;
 }
 
 function averageExtractRate(
@@ -1356,12 +1441,27 @@ function costOneExtract(
   }
 
   const skuIds = formulaSkuIds(formula);
-  const { rows, purchased } = extractContributions(skuIds, asOf, economics, world);
+  const poContributions = extractContributions(skuIds, asOf, economics, world);
+  const historicalRows = historicalExtractRows(formula.extractId, asOf, world);
+  const rows = [...poContributions.rows, ...historicalRows];
+  const purchased =
+    poContributions.purchased ||
+    (world.historicalExtractPurchases ?? []).some(
+      (purchase) => purchase.extractId === formula.extractId,
+    );
   const knownLots = (world.extractAllocations ?? []).filter((row) => row.fgPoLineId === fgPoLineId);
   const allocatedToThisExtract = knownLots.filter((row) => {
-    for (const po of world.pos) {
-      const line = po.lines.find((item) => item.id === row.extractPoLineId);
-      if (line && skuIds.has(line.skuId)) return true;
+    if (row.extractPoLineId) {
+      for (const po of world.pos) {
+        const line = po.lines.find((item) => item.id === row.extractPoLineId);
+        if (line && skuIds.has(line.skuId)) return true;
+      }
+    }
+    if (row.historicalPurchaseId && formula.extractId) {
+      return (world.historicalExtractPurchases ?? []).some(
+        (purchase) =>
+          purchase.id === row.historicalPurchaseId && purchase.extractId === formula.extractId,
+      );
     }
     return false;
   });
@@ -1371,12 +1471,22 @@ function costOneExtract(
     let idr = 0;
     const numbers = new Set<string>();
     for (const allocation of allocatedToThisExtract) {
-      const lot = rows.find((row) => row.poLineId === allocation.extractPoLineId);
-      const fallback = world.pos
-        .flatMap((po) => po.lines.map((line) => ({ po, line })))
-        .find((item) => item.line.id === allocation.extractPoLineId);
+      const lot = rows.find(
+        (row) =>
+          row.poLineId === allocation.extractPoLineId ||
+          row.poLineId === allocation.historicalPurchaseId,
+      );
+      const historical = (world.historicalExtractPurchases ?? []).find(
+        (purchase) => purchase.id === allocation.historicalPurchaseId,
+      );
+      const historicalTotal = historical ? historicalIdr(historical) : null;
+      const fallback = allocation.extractPoLineId
+        ? world.pos
+            .flatMap((po) => po.lines.map((line) => ({ po, line })))
+            .find((item) => item.line.id === allocation.extractPoLineId)
+        : undefined;
       const cost = fallback ? economics.get(fallback.line.id) : undefined;
-      if (!lot && (!cost || cost.perPiece == null)) {
+      if (!lot && historicalTotal == null && (!cost || cost.perPiece == null)) {
         return {
           extractSkuId: formulaKey(formula),
           name,
@@ -1386,10 +1496,15 @@ function costOneExtract(
           label: `${name} is allocated from a lot with no price.`,
         };
       }
-      const rate = lot?.idrPerKg ?? cost?.perPiece ?? 0;
+      const rate =
+        lot?.idrPerKg ??
+        (historical && historicalTotal != null ? historicalTotal / historical.kg : cost?.perPiece ?? 0);
       kg += allocation.kg;
       idr += rate * allocation.kg;
-      numbers.add(lot?.poNumber ?? fallback?.po.number ?? "a purchase");
+      numbers.add(
+        lot?.poNumber ??
+          (historical ? `Historical ${historical.supplierName}` : fallback?.po.number ?? "a purchase"),
+      );
     }
     const rate = kg > 0 ? roundMoney(idr / kg) : null;
     return {
@@ -1403,13 +1518,14 @@ function costOneExtract(
   }
 
   const average = averageExtractRate(rows, name, asOf, purchased);
+  const historicalNote = rows.some((row) => row.historical) ? " Includes a historical purchase." : "";
   return {
     extractSkuId: formulaKey(formula),
     name,
     kgPerUnit: formula.kgPerUnit,
     ratePerKg: average.rate,
     idrPerPiece: average.rate == null ? null : roundMoney(average.rate * formula.kgPerUnit),
-    label: average.label,
+    label: `${average.label}${historicalNote}`,
   };
 }
 
@@ -1509,8 +1625,10 @@ function partFromAllocations(
   let shipGap: string | null = null;
   let basis: CostBasis = "paid";
   for (const alloc of allocs) {
+    const found = poOfLine(world, alloc.packagingPoLineId);
+    const price = found ? packagingUnitPrice(found.po, found.line) : null;
     const cost = economics.get(alloc.packagingPoLineId);
-    if (!cost || cost.perPiece == null) {
+    if (!price || price.perPiece == null) {
       return {
         purchase: cell(
           null,
@@ -1524,13 +1642,11 @@ function partFromAllocations(
     }
     const ship = sourceShippingPerPiece(alloc, shipping);
     qty += alloc.qty;
-    purchase += cost.perPiece * alloc.qty;
-    survey += (cost.surveyor.idrPerPiece ?? 0) * alloc.qty;
+    purchase += price.perPiece * alloc.qty;
+    survey += (cost?.surveyor.idrPerPiece ?? 0) * alloc.qty;
     if (ship.gap || ship.perPiece == null) shipGap = ship.gap ?? "Shipping is incomplete.";
     else shippingSum += ship.perPiece * alloc.qty;
-    if (cost.basis === "not_fully_paid" || cost.basis === "not_paid" || cost.basis === "missing_fx") {
-      basis = cost.basis;
-    }
+    if (price.basis === "not_paid" || price.basis === "missing_fx") basis = price.basis;
   }
   if (!(qty > 0)) return null;
   const phrases = allocs.map((alloc) => bufferLabel(alloc, world)).join("; ");
@@ -1538,7 +1654,7 @@ function partFromAllocations(
     purchase: cell(
       roundMoney(purchase / qty),
       basis,
-      "Purchase per piece from the allocated packaging line. Splitting the line does not change that cost.",
+      "Purchase order unit price of the allocated packaging line. Splitting the line does not change that price.",
     ),
     shipping: cell(
       shipGap ? null : roundMoney(shippingSum / qty),
@@ -1651,7 +1767,6 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
             : partPurchase(
                 row.packagingSkuId,
                 asOf,
-                economics,
                 world,
                 linked && coverQty > 0 ? coverQty : null,
               );
@@ -1717,17 +1832,20 @@ export function buildLandedCosts(world: LandedWorld): ProductLandedCost[] {
           cell(0, "none", "No surveyor fee."),
         );
       } else {
-        purchase = cell(
-          own?.perPiece ?? null,
-          own?.basis ?? "gap",
-          own?.basis === "not_paid"
-            ? "Not paid. Using the order price."
-            : own?.basis === "not_fully_paid"
-              ? "Not fully paid. Deposit scaled up to the order value."
-              : own?.basis === "missing_fx"
-                ? "No exchange rate on this order."
-                : "Purchase cost of the finished piece.",
-        );
+        purchase = {
+          ...cell(
+            own?.perPiece ?? null,
+            own?.basis ?? "gap",
+            own?.basis === "not_paid"
+              ? "Not paid. Using the order price."
+              : own?.basis === "not_fully_paid"
+                ? "Not fully paid. Deposit scaled up to the order value."
+                : own?.basis === "missing_fx"
+                  ? "No exchange rate on this order."
+                  : "Manufacturer price.",
+          ),
+          note: "Manufacturer price",
+        };
         const ownShip = averageShipping(
           shipping.filter((item) => item.poLineId === line.id),
           asOf,

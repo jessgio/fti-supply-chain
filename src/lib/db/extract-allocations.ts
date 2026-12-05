@@ -11,9 +11,12 @@ export interface ExtractBatchEditor {
     inferredFti: boolean;
   }>;
   lots: Array<{
-    poLineId: string;
+    key: string;
+    poLineId: string | null;
+    historicalPurchaseId: string | null;
     extractId: string;
-    poNumber: string;
+    label: string;
+    historical: boolean;
     receivedKg: number;
     allocatedKg: number;
     unitCost: number;
@@ -21,7 +24,8 @@ export interface ExtractBatchEditor {
   }>;
   allocations: Array<{
     id: string;
-    extractPoLineId: string;
+    extractPoLineId: string | null;
+    historicalPurchaseId: string | null;
     kg: number;
   }>;
 }
@@ -181,9 +185,12 @@ export async function listExtractBatchEditor(
       const po = Array.isArray(row.purchase_orders) ? row.purchase_orders[0] : row.purchase_orders;
       return [
         {
+          key: String(row.id),
           poLineId: String(row.id),
+          historicalPurchaseId: null,
           extractId,
-          poNumber: po?.po_number ?? "",
+          label: po?.po_number ?? "",
+          historical: false,
           receivedKg: received,
           allocatedKg: used.get(String(row.id)) ?? 0,
           unitCost: Number(row.unit_cost ?? 0),
@@ -193,14 +200,78 @@ export async function listExtractBatchEditor(
     });
   }
 
+  const { data: historicalRows, error: historicalError } = await supabase
+    .from("historical_extract_purchases")
+    .select("id, extract_id, supplier_name, purchased_on, kg, amount, currency, exchange_rate")
+    .in("extract_id", extractIds.length > 0 ? extractIds : ["00000000-0000-0000-0000-000000000000"]);
+  if (historicalError && !/does not exist|schema cache/i.test(historicalError.message)) {
+    throw historicalError;
+  }
+  const historicalIds = (historicalRows ?? []).map((row) => String(row.id));
+  const historicalUsedResult = historicalIds.length
+    ? await supabase
+        .from("extract_batch_allocations")
+        .select("historical_extract_purchase_id, kg")
+        .in("historical_extract_purchase_id", historicalIds)
+    : { data: [], error: null };
+  if (historicalUsedResult.error && !/does not exist|schema cache/i.test(historicalUsedResult.error.message)) {
+    throw historicalUsedResult.error;
+  }
+  const historicalUsed = new Map<string, number>();
+  for (const row of historicalUsedResult.data ?? []) {
+    const id = String(row.historical_extract_purchase_id ?? "");
+    if (!id) continue;
+    historicalUsed.set(id, (historicalUsed.get(id) ?? 0) + Number(row.kg));
+  }
+  for (const row of historicalRows ?? []) {
+    const id = String(row.id);
+    const rate = row.currency === "IDR" || row.exchange_rate == null ? 1 : Number(row.exchange_rate);
+    const idr = Number(row.amount) * (Number.isFinite(rate) && rate > 0 ? rate : 0);
+    lots.push({
+      key: `hist:${id}`,
+      poLineId: null,
+      historicalPurchaseId: id,
+      extractId: String(row.extract_id),
+      label: `Historical · ${row.supplier_name} · ${String(row.purchased_on).slice(0, 10)}`,
+      historical: true,
+      receivedKg: Number(row.kg),
+      allocatedKg: historicalUsed.get(id) ?? 0,
+      unitCost: Number(row.kg) > 0 ? idr / Number(row.kg) : 0,
+      currency: "IDR",
+    });
+  }
+
+  const mappedAllocations = (allocations.data ?? []).map((row) => ({
+    id: String(row.id),
+    extractPoLineId: row.extract_po_line_id ? String(row.extract_po_line_id) : null,
+    historicalPurchaseId: null as string | null,
+    kg: Number(row.kg),
+  }));
+  if (mappedAllocations.length > 0) {
+    const historicalLinks = await supabase
+      .from("extract_batch_allocations")
+      .select("id, historical_extract_purchase_id")
+      .in(
+        "id",
+        mappedAllocations.map((row) => row.id),
+      );
+    if (!historicalLinks.error) {
+      const byId = new Map(
+        (historicalLinks.data ?? []).map((row) => [
+          String(row.id),
+          row.historical_extract_purchase_id ? String(row.historical_extract_purchase_id) : null,
+        ]),
+      );
+      for (const allocation of mappedAllocations) {
+        allocation.historicalPurchaseId = byId.get(allocation.id) ?? null;
+      }
+    }
+  }
+
   return {
     extracts,
     lots,
-    allocations: (allocations.data ?? []).map((row) => ({
-      id: String(row.id),
-      extractPoLineId: String(row.extract_po_line_id),
-      kg: Number(row.kg),
-    })),
+    allocations: mappedAllocations,
   };
 }
 
@@ -231,15 +302,25 @@ export async function saveExtractSourcing(
 
 export async function saveExtractAllocation(
   supabase: SupabaseClient,
-  input: { fgPoLineId: string; extractPoLineId: string; kg: number },
+  input: {
+    fgPoLineId: string;
+    extractPoLineId?: string | null;
+    historicalPurchaseId?: string | null;
+    kg: number;
+  },
 ): Promise<void> {
   if (!(input.kg > 0)) throw new Error("Enter the kilograms to allocate.");
-  const { data: existing, error: existingError } = await supabase
+  const poLineId = input.extractPoLineId || null;
+  const historicalId = input.historicalPurchaseId || null;
+  if (!poLineId && !historicalId) throw new Error("Choose an extract purchase.");
+  let query = supabase
     .from("extract_batch_allocations")
     .select("id")
-    .eq("fg_po_line_id", input.fgPoLineId)
-    .eq("extract_po_line_id", input.extractPoLineId)
-    .maybeSingle();
+    .eq("fg_po_line_id", input.fgPoLineId);
+  query = poLineId
+    ? query.eq("extract_po_line_id", poLineId)
+    : query.eq("historical_extract_purchase_id", historicalId!);
+  const { data: existing, error: existingError } = await query.maybeSingle();
   if (existingError) throw existingError;
   if (existing) {
     const { error } = await supabase
@@ -251,7 +332,8 @@ export async function saveExtractAllocation(
   }
   const { error } = await supabase.from("extract_batch_allocations").insert({
     fg_po_line_id: input.fgPoLineId,
-    extract_po_line_id: input.extractPoLineId,
+    extract_po_line_id: poLineId,
+    historical_extract_purchase_id: historicalId,
     kg: input.kg,
   });
   if (error) throw error;
