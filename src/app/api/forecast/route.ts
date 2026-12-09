@@ -34,7 +34,10 @@ export async function GET(request: Request) {
     const ewmaDays = Number(searchParams.get("ewma_days") ?? 30);
 
     const supabase = createAdminClient();
-
+    // NPD stock does not depend on the restock plan, so start it while the
+    // forecast query is in flight. Swallow a late rejection if the forecast
+    // fails first, so it does not surface as an unhandled promise.
+    const npdPromise = loadNpdStockSkus(supabase);
     const { recommendations, skuCount } = await loadRestockRecommendations(
       supabase,
       {
@@ -44,10 +47,13 @@ export async function GET(request: Request) {
         historyDays,
         ewmaDays,
       },
-    );
+    ).catch((error: unknown) => {
+      void npdPromise.catch(() => {});
+      throw error;
+    });
 
     const [npdSkus, packagingByProduct] = await Promise.all([
-      loadNpdStockSkus(supabase),
+      npdPromise,
       loadPackagingByProduct(supabase, recommendations),
     ]);
 
