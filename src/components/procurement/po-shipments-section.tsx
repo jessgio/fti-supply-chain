@@ -16,6 +16,7 @@ import {
 } from "@/lib/shipments/constants";
 import { ShipmentDocumentsDialog } from "@/components/shipments/shipment-documents-dialog";
 import { LogShipmentDialog } from "@/components/shipments/log-shipment-dialog";
+import { canAddShipmentToPurchaseOrder } from "@/lib/procurement/po-shipment-eligibility";
 import type { PurchaseOrder, Shipment } from "@/types/database";
 
 export function PoShipmentsSection({
@@ -59,7 +60,7 @@ export function PoShipmentsSection({
           <Truck className="h-4 w-4 text-stone-500" />
           <p className="text-sm font-medium text-stone-700">Shipments</p>
         </div>
-        {po.status !== "received" && po.status !== "cancelled" && (
+        {canAddShipmentToPurchaseOrder(po) && (
           <Button size="sm" variant="outline" onClick={() => setDialogOpen(true)}>
             <Plus className="h-3.5 w-3.5" />
             Log shipment

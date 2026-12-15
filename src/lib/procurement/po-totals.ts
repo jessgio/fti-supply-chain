@@ -143,7 +143,9 @@ export function poLineIsComplete(line: PurchaseOrderLine): boolean {
   return line.is_closed || line.qty_received >= line.qty_ordered;
 }
 
-export function poLineOpenQty(line: PurchaseOrderLine): number {
+export function poLineOpenQty(
+  line: Pick<PurchaseOrderLine, "qty_ordered" | "qty_received" | "is_closed">,
+): number {
   if (line.is_closed) return 0;
   return Math.max(0, line.qty_ordered - line.qty_received);
 }

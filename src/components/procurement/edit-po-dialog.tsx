@@ -291,7 +291,7 @@ export function EditPoDialog({
         locked
           ? "Only notes can be changed on cancelled orders."
           : wasReceived
-            ? "This PO was marked received. You can roll the status back or edit details. If goods were actually received, lifecycle sync may set it back to received."
+            ? "This PO was marked received. Raising an ordered quantity above what was already received reopens that line so you can log another shipment. If the lines are still fully received, lifecycle sync may set the status back to received."
             : "Update supplier, dates, status, and line items."
       }
     >

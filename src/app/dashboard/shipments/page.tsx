@@ -56,6 +56,7 @@ import {
   type ShipmentGroupEntry,
 } from "@/lib/shipments/shipment-primary-groups";
 import { formatNumber, cn } from "@/lib/utils";
+import { canAddShipmentToPurchaseOrder } from "@/lib/procurement/po-shipment-eligibility";
 import { summarizeSkuLabels } from "@/lib/procurement/sku-labels";
 import type {
   PoShortfallResolution,
@@ -252,8 +253,7 @@ function ShipmentsInner() {
       .then((r) => r.json())
       .then((data) => {
         const pos = (data.purchaseOrders ?? []).filter(
-          (po: PurchaseOrder) =>
-            po.status !== "received" && po.status !== "cancelled",
+          (po: PurchaseOrder) => canAddShipmentToPurchaseOrder(po),
         );
         setOpenPos(pos);
       })
