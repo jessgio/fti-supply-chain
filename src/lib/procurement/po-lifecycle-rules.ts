@@ -260,10 +260,11 @@ export function derivePoDisplayStatus(
   if (input.status === "cancelled") return "cancelled";
 
   const { anyReceived, allReceived } = receiptState(input.lines);
-  if (input.status === "received" || (allReceived && anyReceived)) {
-    return "received";
-  }
+  // Open quantity wins over a stored "received" status. Raising ordered qty
+  // after a full receipt leaves a remainder that still needs a shipment.
+  if (allReceived && anyReceived) return "received";
   if (anyReceived && !allReceived) return "partially_received";
+  if (input.status === "received") return "received";
 
   return derivePoStatus(input, today);
 }

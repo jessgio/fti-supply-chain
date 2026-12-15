@@ -22,6 +22,7 @@ import {
   type ShortShipWizardStep,
 } from "@/components/shipments/short-ship-wizard";
 import { resolveShipmentStatusFromDeparture } from "@/lib/shipments/shipment-dates";
+import { canAddShipmentToPurchaseOrder } from "@/lib/procurement/po-shipment-eligibility";
 import { summarizeSkuLabels } from "@/lib/procurement/sku-labels";
 import { formatNumber } from "@/lib/utils";
 import type {
@@ -123,8 +124,7 @@ export function ShipmentEditDialog({
       .then((r) => r.json())
       .then((data) => {
         const pos = (data.purchaseOrders ?? []).filter(
-          (po: PurchaseOrder) =>
-            po.status !== "received" && po.status !== "cancelled",
+          (po: PurchaseOrder) => canAddShipmentToPurchaseOrder(po),
         );
         setOpenPos(pos);
       })

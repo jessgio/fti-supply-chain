@@ -11,6 +11,7 @@ import type {
   Supplier,
 } from "@/types/database";
 import { recalculatePoStatus } from "@/lib/db/po-lifecycle";
+import { lineIsClosedAfterOrderedQtyChange } from "@/lib/procurement/po-shipment-eligibility";
 import { deletePoDocuments } from "@/lib/db/po-documents";
 import {
   buildCommittedPatchFromPayment,
@@ -771,7 +772,11 @@ export async function updatePurchaseOrder(
   const existing = await getPurchaseOrder(supabase, id);
   if (!existing) throw new Error("Purchase order not found.");
 
-  const manualStatus = input.status !== undefined;
+  // The edit form always resubmits the current status. That is not a manual
+  // override: a quantity change on a received PO still has to reopen shipping.
+  // An explicit change to a different status is kept.
+  const manualStatus =
+    input.status !== undefined && input.status !== existing.status;
 
   const lockedStatus = existing.status === "cancelled";
   if (lockedStatus) {
@@ -905,13 +910,17 @@ export async function updatePurchaseOrder(
 
     const toUpdate = input.lines
       .filter((l) => l.id && existingLines.some((el) => el.id === l.id))
-      .map((l) => ({
-        id: l.id!,
-        po_id: id,
-        sku_id: l.sku_id,
-        qty_ordered: l.qty_ordered,
-        unit_cost: l.unit_cost ?? null,
-      }));
+      .map((l) => {
+        const prior = existingLines.find((el) => el.id === l.id)!;
+        return {
+          id: l.id!,
+          po_id: id,
+          sku_id: l.sku_id,
+          qty_ordered: l.qty_ordered,
+          unit_cost: l.unit_cost ?? null,
+          is_closed: lineIsClosedAfterOrderedQtyChange(prior, l.qty_ordered),
+        };
+      });
     const toInsert = input.lines
       .filter((l) => !l.id)
       .map((l) => ({

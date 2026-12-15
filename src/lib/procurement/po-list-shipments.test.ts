@@ -247,6 +247,26 @@ test("canLogShipmentFromList matches the purchase order log-shipment rule", () =
     canLogShipmentFromList(po({ shipments: [], status: "received" })),
     false,
   );
+  assert.equal(
+    canLogShipmentFromList(
+      po({
+        shipments: [],
+        status: "received",
+        lines: [
+          {
+            id: "line-1",
+            po_id: "po-1",
+            sku_id: "sku-1",
+            qty_ordered: 20097,
+            qty_received: 19747,
+            is_closed: false,
+            unit_cost: 1,
+          },
+        ],
+      }),
+    ),
+    true,
+  );
   assert.equal(canLogShipmentFromList(po({ shipments: [shipment()] })), false);
   assert.equal(canLogShipmentFromList(po()), false);
 });

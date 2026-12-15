@@ -1,3 +1,4 @@
+import { canAddShipmentToPurchaseOrder } from "@/lib/procurement/po-shipment-eligibility";
 import { resolveShipmentStatusFromDeparture } from "@/lib/shipments/shipment-dates";
 import type {
   PoListLinkedPurchaseOrder,
@@ -218,9 +219,9 @@ export function procurementListShipment(
 }
 
 export function canLogShipmentFromList(
-  po: Pick<PurchaseOrder, "status" | "shipments">,
+  po: Pick<PurchaseOrder, "status" | "shipments" | "lines">,
 ): boolean {
-  if (po.status === "received" || po.status === "cancelled") return false;
+  if (!canAddShipmentToPurchaseOrder(po)) return false;
   return Array.isArray(po.shipments) && po.shipments.length === 0;
 }
 
