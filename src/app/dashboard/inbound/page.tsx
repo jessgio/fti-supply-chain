@@ -16,7 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { PageShell } from "@/components/dashboard/page-shell";
 import { ShipmentSelectInput } from "@/components/inbound/shipment-select-input";
-import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { inboundMatchesSearch } from "@/lib/inbound/inbound-search";
+import { TablePager, usePagedItems } from "@/components/ui/table-pager";
 import { formatDisplayDate } from "@/lib/shipments/shipment-dates";
 import {
   INBOUND_STATUS_LABELS,
@@ -67,7 +68,6 @@ export default function InboundPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const debouncedSearch = useDebouncedValue(search);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -89,9 +89,7 @@ export default function InboundPage() {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
-      const res = await fetch(`/api/inbound?${params.toString()}`);
+      const res = await fetch("/api/inbound");
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to load inbound receives");
       setReceives(data.receives ?? []);
@@ -100,7 +98,7 @@ export default function InboundPage() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch]);
+  }, []);
 
   useEffect(() => {
     loadReceives();
@@ -113,6 +111,12 @@ export default function InboundPage() {
       .then((data) => setOpenShipments(data.shipments ?? []))
       .catch(() => setOpenShipments([]));
   }, [dialogOpen]);
+
+  const visibleReceives = useMemo(
+    () => receives.filter((receive) => inboundMatchesSearch(receive, search)),
+    [receives, search],
+  );
+  const receivePage = usePagedItems(visibleReceives, search);
 
   const selectedShipment = useMemo(
     () => openShipments.find((s) => s.id === selectedShipmentId) ?? null,
@@ -442,6 +446,10 @@ export default function InboundPage() {
             <p className="py-8 text-center text-sm text-stone-500">
               No inbound receives yet. Log a receive when a shipment arrives.
             </p>
+          ) : visibleReceives.length === 0 ? (
+            <p className="py-8 text-center text-sm text-stone-500">
+              No inbound receives match your search.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -458,7 +466,7 @@ export default function InboundPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {receives.map((receive) => {
+                  {receivePage.slice.map((receive) => {
                     const totalReceived = (receive.items ?? []).reduce(
                       (s, i) => s + i.received_qty,
                       0,
@@ -527,6 +535,16 @@ export default function InboundPage() {
                 </tbody>
               </table>
             </div>
+          )}
+          {visibleReceives.length > 0 && (
+            <TablePager
+              page={receivePage.page}
+              pageCount={receivePage.pageCount}
+              start={receivePage.start}
+              pageSize={receivePage.pageSize}
+              total={receivePage.total}
+              onPageChange={receivePage.setPage}
+            />
           )}
         </CardContent>
       </Card>

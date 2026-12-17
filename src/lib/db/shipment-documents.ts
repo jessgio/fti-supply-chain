@@ -148,6 +148,27 @@ export async function getShipmentDocumentSummaries(
   return summaries;
 }
 
+export function missingDocumentCounts(
+  shipmentIds: string[],
+  required: Array<{ shipment_id: string; document_type: string }>,
+  versions: Array<{ shipment_id: string; document_type: string }>,
+): Map<string, number> {
+  const uploadedKeys = new Set(
+    versions.map((row) => `${row.shipment_id}:${row.document_type}`),
+  );
+  const counts = new Map<string, number>();
+  for (const id of shipmentIds) counts.set(id, 0);
+
+  for (const row of required) {
+    const key = `${row.shipment_id}:${row.document_type}`;
+    if (!uploadedKeys.has(key)) {
+      counts.set(row.shipment_id, (counts.get(row.shipment_id) ?? 0) + 1);
+    }
+  }
+
+  return counts;
+}
+
 export async function getMissingDocumentCountsByShipmentId(
   supabase: SupabaseClient,
   shipmentIds: string[],
@@ -166,22 +187,11 @@ export async function getMissingDocumentCountsByShipmentId(
     .in("shipment_id", shipmentIds);
   if (verError) throw verError;
 
-  const uploadedKeys = new Set(
-    (versions ?? []).map((v) => `${v.shipment_id}:${v.document_type}`),
+  return missingDocumentCounts(
+    shipmentIds,
+    (required ?? []) as Array<{ shipment_id: string; document_type: string }>,
+    (versions ?? []) as Array<{ shipment_id: string; document_type: string }>,
   );
-
-  const counts = new Map<string, number>();
-  for (const id of shipmentIds) counts.set(id, 0);
-
-  for (const row of required ?? []) {
-    const shipmentId = row.shipment_id as string;
-    const key = `${shipmentId}:${row.document_type}`;
-    if (!uploadedKeys.has(key)) {
-      counts.set(shipmentId, (counts.get(shipmentId) ?? 0) + 1);
-    }
-  }
-
-  return counts;
 }
 
 async function nextVersionNumber(

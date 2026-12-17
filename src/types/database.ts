@@ -951,6 +951,10 @@ export interface ShipmentItemRef {
   sku_id: string;
   sku_code: string;
   sku_name: string | null;
+  /** SKU flags used to group the shipment list without loading the full catalog. */
+  is_packaging?: boolean;
+  is_extract?: boolean;
+  is_bundle?: boolean;
   quantity: number;
   /** Total gross weight of this shipment line, in kilograms. */
   gross_weight_kg?: number | null;

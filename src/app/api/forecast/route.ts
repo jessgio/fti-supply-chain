@@ -6,8 +6,7 @@ import {
   DEFAULT_SAFETY_STOCK_MONTHS,
   DEFAULT_TARGET_STOCK_MONTHS,
 } from "@/lib/forecast/demand";
-import { loadNpdStockSkus } from "@/lib/forecast/npd-stock";
-import { loadPackagingByProduct } from "@/lib/forecast/packaging-by-product";
+import { getCachedNpdStockSkus } from "@/lib/forecast/cache";
 import { loadRestockRecommendations } from "@/lib/forecast/service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { errorMessage } from "@/lib/errors";
@@ -37,7 +36,7 @@ export async function GET(request: Request) {
     // NPD stock does not depend on the restock plan, so start it while the
     // forecast query is in flight. Swallow a late rejection if the forecast
     // fails first, so it does not surface as an unhandled promise.
-    const npdPromise = loadNpdStockSkus(supabase);
+    const npdPromise = getCachedNpdStockSkus()();
     const { recommendations, skuCount } = await loadRestockRecommendations(
       supabase,
       {
@@ -52,16 +51,12 @@ export async function GET(request: Request) {
       throw error;
     });
 
-    const [npdSkus, packagingByProduct] = await Promise.all([
-      npdPromise,
-      loadPackagingByProduct(supabase, recommendations),
-    ]);
+    const npdSkus = await npdPromise;
 
     return NextResponse.json({
       recommendations,
       sku_count: skuCount,
       npd_skus: npdSkus,
-      packaging_by_product: packagingByProduct,
     });
   } catch (error) {
     console.error("Forecast failed:", error);

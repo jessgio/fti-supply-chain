@@ -8,7 +8,8 @@ import type {
 import { receivePoLine } from "@/lib/db/procurement";
 import { parsePaymentTerms } from "@/lib/procurement/payment-terms";
 import { latestInboundReceiveDate } from "@/lib/procurement/unpaid-pos";
-import { fetchAllRows } from "@/lib/supabase/fetch-all";
+import { inboundMatchesSearch } from "@/lib/inbound/inbound-search";
+import { fetchAllRpc, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { resolvePoShortfallAfterShortClose } from "@/lib/procurement/po-shortfall";
 import {
   computePoDisplayStatus,
@@ -234,28 +235,79 @@ function generateReceiveNumber(): string {
   return `RCV-${stamp}-${rand}`;
 }
 
+const INBOUND_HEADER_SELECT = `
+  id,
+  receive_number,
+  po_id,
+  shipment_id,
+  receive_date,
+  status,
+  received_by,
+  notes,
+  created_at,
+  purchase_orders ( po_number, suppliers ( name ) ),
+  shipments ( shipment_number )
+`;
+
+const INBOUND_ITEM_SELECT = `
+  id,
+  inbound_receive_id,
+  po_line_id,
+  sku_id,
+  ordered_qty,
+  received_qty,
+  discrepancy,
+  skus!sku_id ( sku_code, name )
+`;
+
+type InboundItemFlat = NonNullable<
+  InboundRow["inbound_receive_items"]
+>[number] & { inbound_receive_id: string };
+
 export async function listInboundReceives(
   supabase: SupabaseClient,
   params: InboundListParams = {},
 ): Promise<InboundReceive[]> {
-  const { data, error } = await supabase
-    .from("inbound_receives")
-    .select(INBOUND_SELECT)
-    .order("receive_date", { ascending: false })
-    .order("created_at", { ascending: false });
-  if (error) throw error;
+  const [headers, items] = await Promise.all([
+    fetchAllRows<Omit<InboundRow, "inbound_receive_items">>(
+      () =>
+        supabase
+          .from("inbound_receives")
+          .select(INBOUND_HEADER_SELECT)
+          .order("id", { ascending: true }) as never,
+    ),
+    fetchAllRows<InboundItemFlat>(
+      () =>
+        supabase
+          .from("inbound_receive_items")
+          .select(INBOUND_ITEM_SELECT)
+          .order("id", { ascending: true }) as never,
+    ),
+  ]);
 
-  let rows = ((data ?? []) as unknown as InboundRow[]).map(mapInboundRow);
+  const itemsByReceive = new Map<string, InboundItemFlat[]>();
+  for (const item of items) {
+    const list = itemsByReceive.get(item.inbound_receive_id) ?? [];
+    list.push(item);
+    itemsByReceive.set(item.inbound_receive_id, list);
+  }
+
+  let rows = headers
+    .map((header) =>
+      mapInboundRow({
+        ...header,
+        inbound_receive_items: itemsByReceive.get(header.id) ?? [],
+      }),
+    )
+    .sort((a, b) => {
+      const byDate = b.receive_date.localeCompare(a.receive_date);
+      if (byDate !== 0) return byDate;
+      return (b.created_at ?? "").localeCompare(a.created_at ?? "");
+    });
 
   if (params.search?.trim()) {
-    const q = params.search.trim().toLowerCase();
-    rows = rows.filter(
-      (r) =>
-        (r.receive_number ?? "").toLowerCase().includes(q) ||
-        (r.po_number ?? "").toLowerCase().includes(q) ||
-        (r.shipment_number ?? "").toLowerCase().includes(q) ||
-        (r.supplier_name ?? "").toLowerCase().includes(q),
-    );
+    const q = params.search.trim();
+    rows = rows.filter((receive) => inboundMatchesSearch(receive, q));
   }
 
   return rows;
@@ -304,7 +356,38 @@ function poIdFromReceiptLine(
  * Latest day goods were known to arrive for each PO.
  * Uses inbound receive dates and direct PO receipt dates, and keeps the later day.
  */
+function isMissingInboundDateRpc(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error ? String(error.code) : "";
+  const message = "message" in error ? String(error.message) : "";
+  return (
+    code === "PGRST202" ||
+    message.includes("get_last_known_inbound_date_by_po")
+  );
+}
+
 export async function listLastKnownInboundDateByPo(
+  supabase: SupabaseClient,
+): Promise<Map<string, string>> {
+  try {
+    const rows = await fetchAllRpc<{
+      po_id: string;
+      inbound_date: string | null;
+    }>(supabase, "get_last_known_inbound_date_by_po", {});
+    const latest = new Map<string, string>();
+    for (const row of rows) {
+      if (!row.po_id || !row.inbound_date) continue;
+      latest.set(row.po_id, String(row.inbound_date).slice(0, 10));
+    }
+    return latest;
+  } catch (error) {
+    if (!isMissingInboundDateRpc(error)) throw error;
+  }
+
+  return listLastKnownInboundDateByPoScan(supabase);
+}
+
+async function listLastKnownInboundDateByPoScan(
   supabase: SupabaseClient,
 ): Promise<Map<string, string>> {
   const [inboundByPo, receiptRows] = await Promise.all([

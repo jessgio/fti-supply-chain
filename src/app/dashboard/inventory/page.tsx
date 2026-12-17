@@ -461,14 +461,18 @@ export default function InventoryPage() {
     try {
       // Re-fetch so the export is complete even if the page filter is narrowed.
       // Always export without seasonality so manager reports use the base L3M/L6M blend.
-      const res = await fetch("/api/forecast");
+      const [res, packagingRes] = await Promise.all([
+        fetch("/api/forecast"),
+        fetch("/api/forecast/packaging"),
+      ]);
       const data = await res.json();
+      const packagingData = packagingRes.ok ? await packagingRes.json() : {};
       if (!res.ok) throw new Error(data.error ?? "Forecast failed");
       const rows = applySeasonalityToggle(data.recommendations ?? [], false);
       await downloadForecastXlsx({
         recommendations: rows,
         npdSkus: data.npd_skus ?? [],
-        packagingByProduct: data.packaging_by_product ?? {},
+        packagingByProduct: packagingData.packaging_by_product ?? {},
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to export");
@@ -482,6 +486,7 @@ export default function InventoryPage() {
     async function loadForecast() {
       setLoading(true);
       setError(null);
+      setPackagingByProduct({});
       try {
         const res = await fetch("/api/forecast");
         const data = await res.json();
@@ -489,7 +494,17 @@ export default function InventoryPage() {
         if (!active) return;
         setRawRecommendations(data.recommendations ?? []);
         setNpdSkus(data.npd_skus ?? []);
-        setPackagingByProduct(data.packaging_by_product ?? {});
+        setLoading(false);
+
+        try {
+          const packagingRes = await fetch("/api/forecast/packaging");
+          if (!active || !packagingRes.ok) return;
+          const packagingData = await packagingRes.json();
+          if (!active) return;
+          setPackagingByProduct(packagingData.packaging_by_product ?? {});
+        } catch {
+          // The forecast table is already visible. Packaging can load on retry.
+        }
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Forecast failed");
       } finally {
