@@ -22,10 +22,14 @@ import {
 import { recalculatePoStatus, syncPoStatusesAfterShipmentChange } from "@/lib/db/po-lifecycle";
 import {
   deleteShipmentDocuments,
-  getMissingDocumentCountsByShipmentId,
+  missingDocumentCounts,
   getRequiredDocuments,
   setRequiredDocuments,
 } from "@/lib/db/shipment-documents";
+import { fetchAllRows } from "@/lib/supabase/fetch-all";
+import { ID_IN_CHUNK, queryInChunks } from "@/lib/supabase/in-chunks";
+import { shipmentMatchesSearch } from "@/lib/shipments/shipment-search";
+import { receivedQtyByShipmentLine } from "@/lib/shipments/received-qty";
 import { defaultRequiredDocuments } from "@/lib/shipments/document-types";
 import {
   adjustPoOrderedToAllocated,
@@ -104,7 +108,7 @@ const SHIPMENT_SELECT = `
       po_id,
       sku_id,
       qty_ordered,
-      skus!sku_id ( sku_code, name ),
+      skus!sku_id ( sku_code, name, is_packaging, is_extract, is_bundle ),
       purchase_orders ( id, po_number )
     )
   )
@@ -141,7 +145,13 @@ type ShipmentRow = {
       po_id: string;
       sku_id: string;
       qty_ordered: number;
-      skus: { sku_code: string; name: string | null } | null;
+      skus: {
+        sku_code: string;
+        name: string | null;
+        is_packaging?: boolean | null;
+        is_extract?: boolean | null;
+        is_bundle?: boolean | null;
+      } | null;
       purchase_orders: { id: string; po_number: string } | null;
     } | null;
   }>;
@@ -203,6 +213,9 @@ function mapShipmentRow(row: ShipmentRow): Shipment {
       sku_id: line.sku_id,
       sku_code: sku?.sku_code ?? "",
       sku_name: sku?.name ?? null,
+      is_packaging: Boolean(sku?.is_packaging),
+      is_extract: Boolean(sku?.is_extract),
+      is_bundle: Boolean(sku?.is_bundle),
       quantity: Number(item.quantity),
       gross_weight_kg:
         item.gross_weight_kg == null ? null : Number(item.gross_weight_kg),
@@ -237,55 +250,181 @@ function withResolvedStatus(shipment: Shipment): Shipment {
   };
 }
 
-function shipmentMatchesSearch(shipment: Shipment, query: string): boolean {
-  const q = query.toLowerCase();
-  if (shipment.shipment_number.toLowerCase().includes(q)) return true;
+const SHIPMENT_HEADER_SELECT = `
+  id,
+  shipment_number,
+  shipment_type,
+  status,
+  estimated_departure_date,
+  transit_days,
+  delay_days,
+  expected_delivery_date,
+  notes,
+  po_shortfall_resolution,
+  created_at,
+  updated_at
+`;
 
-  for (const po of shipment.purchase_orders ?? []) {
-    if (po.po_number.toLowerCase().includes(q)) return true;
-    if ((po.supplier_name ?? "").toLowerCase().includes(q)) return true;
+const SHIPMENT_LINK_SELECT = `
+  shipment_id,
+  po_id,
+  purchase_orders (
+    id,
+    po_number,
+    suppliers ( name )
+  )
+`;
 
-    for (const item of po.items ?? []) {
-      if (item.sku_code.toLowerCase().includes(q)) return true;
-      if ((item.sku_name ?? "").toLowerCase().includes(q)) return true;
-    }
+const SHIPMENT_ITEM_SELECT = `
+  id,
+  shipment_id,
+  po_line_id,
+  quantity,
+  gross_weight_kg,
+  purchase_order_lines (
+    id,
+    po_id,
+    sku_id,
+    qty_ordered,
+    skus!sku_id ( sku_code, name, is_packaging, is_extract, is_bundle ),
+    purchase_orders ( id, po_number )
+  )
+`;
+
+type ShipmentHeader = Omit<
+  ShipmentRow,
+  "shipment_purchase_orders" | "shipment_items"
+>;
+
+type ShipmentLinkFlat = {
+  shipment_id: string;
+  po_id: string;
+  purchase_orders: NonNullable<
+    NonNullable<ShipmentRow["shipment_purchase_orders"]>[number]["purchase_orders"]
+  > | null;
+};
+
+type ShipmentItemFlat = {
+  shipment_id: string;
+  id: string;
+  po_line_id: string;
+  quantity: number;
+  gross_weight_kg?: number | null;
+  purchase_order_lines: NonNullable<
+    NonNullable<ShipmentRow["shipment_items"]>[number]["purchase_order_lines"]
+  > | null;
+};
+
+function groupByShipmentId<T extends { shipment_id: string }>(
+  rows: T[],
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.shipment_id) ?? [];
+    list.push(row);
+    grouped.set(row.shipment_id, list);
   }
+  return grouped;
+}
 
-  return false;
+function assembleShipmentRows(
+  headers: ShipmentHeader[],
+  links: ShipmentLinkFlat[],
+  items: ShipmentItemFlat[],
+): ShipmentRow[] {
+  const linksByShipment = groupByShipmentId(links);
+  const itemsByShipment = groupByShipmentId(items);
+  return headers.map((header) => ({
+    ...header,
+    shipment_purchase_orders: (linksByShipment.get(header.id) ?? []).map(
+      (link) => ({
+        po_id: link.po_id,
+        purchase_orders: link.purchase_orders,
+      }),
+    ),
+    shipment_items: (itemsByShipment.get(header.id) ?? []).map((item) => ({
+      id: item.id,
+      po_line_id: item.po_line_id,
+      quantity: item.quantity,
+      gross_weight_kg: item.gross_weight_kg,
+      purchase_order_lines: item.purchase_order_lines,
+    })),
+  }));
 }
 
 export async function listShipments(
   supabase: SupabaseClient,
   params: ShipmentListParams = {},
 ): Promise<Shipment[]> {
-  let query = supabase
-    .from("shipments")
-    .select(SHIPMENT_SELECT)
-    .order("estimated_departure_date", { ascending: false })
-    .order("created_at", { ascending: false });
+  const [headers, links, items, requiredDocs, documentVersions] =
+    await Promise.all([
+      fetchAllRows<ShipmentHeader>(() => {
+        let query = supabase
+          .from("shipments")
+          .select(SHIPMENT_HEADER_SELECT)
+          .order("id", { ascending: true });
+        if (params.status) query = query.eq("status", params.status);
+        if (params.shipment_type) {
+          query = query.eq("shipment_type", params.shipment_type);
+        }
+        return query as never;
+      }),
+      fetchAllRows<ShipmentLinkFlat>(
+        () =>
+          supabase
+            .from("shipment_purchase_orders")
+            .select(SHIPMENT_LINK_SELECT)
+            .order("shipment_id", { ascending: true })
+            .order("po_id", { ascending: true }) as never,
+      ),
+      fetchAllRows<ShipmentItemFlat>(
+        () =>
+          supabase
+            .from("shipment_items")
+            .select(SHIPMENT_ITEM_SELECT)
+            .order("id", { ascending: true }) as never,
+      ),
+      fetchAllRows<{ shipment_id: string; document_type: string }>(
+        () =>
+          supabase
+            .from("shipment_required_documents")
+            .select("shipment_id, document_type")
+            .order("id", { ascending: true }) as never,
+      ),
+      fetchAllRows<{ shipment_id: string; document_type: string }>(
+        () =>
+          supabase
+            .from("shipment_document_versions")
+            .select("shipment_id, document_type")
+            .order("id", { ascending: true }) as never,
+      ),
+    ]);
 
-  if (params.status) query = query.eq("status", params.status);
-  if (params.shipment_type) query = query.eq("shipment_type", params.shipment_type);
-
-  const { data, error } = await query;
-  if (error) throw error;
-
-  let rows = ((data ?? []) as unknown as ShipmentRow[]).map(mapShipmentRow);
+  let rows = assembleShipmentRows(headers, links, items)
+    .map(mapShipmentRow)
+    .sort((a, b) => {
+      const byDeparture = b.estimated_departure_date.localeCompare(
+        a.estimated_departure_date,
+      );
+      if (byDeparture !== 0) return byDeparture;
+      return (b.created_at ?? "").localeCompare(a.created_at ?? "");
+    });
 
   if (params.search?.trim()) {
     const q = params.search.trim();
-    rows = rows.filter((s) => shipmentMatchesSearch(s, q));
+    rows = rows.filter((shipment) => shipmentMatchesSearch(shipment, q));
   }
 
-  const missingCounts = await getMissingDocumentCountsByShipmentId(
-    supabase,
-    rows.map((s) => s.id),
+  const missingCounts = missingDocumentCounts(
+    rows.map((shipment) => shipment.id),
+    requiredDocs,
+    documentVersions,
   );
 
-  return rows.map((s) =>
+  return rows.map((shipment) =>
     withResolvedStatus({
-      ...s,
-      missing_document_count: missingCounts.get(s.id) ?? 0,
+      ...shipment,
+      missing_document_count: missingCounts.get(shipment.id) ?? 0,
     }),
   );
 }
@@ -890,37 +1029,66 @@ export async function deleteShipment(
 export async function listOpenShipmentsForInbound(
   supabase: SupabaseClient,
 ): Promise<Shipment[]> {
-  const { data, error } = await supabase
-    .from("shipments")
-    .select(SHIPMENT_SELECT)
-    .neq("status", "closed")
-    .order("expected_delivery_date", { ascending: true });
-  if (error) throw error;
+  const headers = await fetchAllRows<ShipmentHeader>(
+    () =>
+      supabase
+        .from("shipments")
+        .select(SHIPMENT_HEADER_SELECT)
+        .neq("status", "closed")
+        .order("id", { ascending: true }) as never,
+  );
+  const shipmentIds = headers.map((header) => header.id);
+  if (shipmentIds.length === 0) return [];
 
-  const rows = ((data ?? []) as unknown as ShipmentRow[]).map(mapShipmentRow);
+  const [links, items, receives] = await Promise.all([
+    queryInChunks(shipmentIds, ID_IN_CHUNK, (chunk) =>
+      fetchAllRows<ShipmentLinkFlat>(
+        () =>
+          supabase
+            .from("shipment_purchase_orders")
+            .select(SHIPMENT_LINK_SELECT)
+            .in("shipment_id", chunk)
+            .order("shipment_id", { ascending: true })
+            .order("po_id", { ascending: true }) as never,
+      ),
+    ),
+    queryInChunks(shipmentIds, ID_IN_CHUNK, (chunk) =>
+      fetchAllRows<ShipmentItemFlat>(
+        () =>
+          supabase
+            .from("shipment_items")
+            .select(SHIPMENT_ITEM_SELECT)
+            .in("shipment_id", chunk)
+            .order("id", { ascending: true }) as never,
+      ),
+    ),
+    queryInChunks(shipmentIds, ID_IN_CHUNK, (chunk) =>
+      fetchAllRows<{
+        shipment_id: string | null;
+        inbound_receive_items:
+          | Array<{ po_line_id: string | null; received_qty: number | null }>
+          | { po_line_id: string | null; received_qty: number | null }
+          | null;
+      }>(
+        () =>
+          supabase
+            .from("inbound_receives")
+            .select(
+              "id, shipment_id, inbound_receive_items(po_line_id, received_qty)",
+            )
+            .in("shipment_id", chunk)
+            .order("id", { ascending: true }) as never,
+      ),
+    ),
+  ]);
+
+  const receivedByShipment = receivedQtyByShipmentLine(receives);
   const eligible: Shipment[] = [];
 
-  for (const shipment of rows) {
-    const { data: priorReceives, error: priorError } = await supabase
-      .from("inbound_receives")
-      .select("inbound_receive_items ( po_line_id, received_qty )")
-      .eq("shipment_id", shipment.id);
-    if (priorError) throw priorError;
-
-    const receivedByLine = new Map<string, number>();
-    for (const receive of priorReceives ?? []) {
-      const items = receive.inbound_receive_items as Array<{
-        po_line_id: string;
-        received_qty: number;
-      }> | null;
-      for (const item of items ?? []) {
-        receivedByLine.set(
-          item.po_line_id,
-          (receivedByLine.get(item.po_line_id) ?? 0) + Number(item.received_qty),
-        );
-      }
-    }
-
+  for (const shipment of assembleShipmentRows(headers, links, items).map(
+    mapShipmentRow,
+  )) {
+    const receivedByLine = receivedByShipment.get(shipment.id) ?? new Map();
     const hasRemaining = (shipment.purchase_orders ?? []).some((po) =>
       (po.items ?? []).some((item) => {
         const shipped = Number(item.quantity);
@@ -928,21 +1096,22 @@ export async function listOpenShipmentsForInbound(
         return received < shipped;
       }),
     );
+    if (!hasRemaining) continue;
 
-    if (hasRemaining) {
-      const enriched: Shipment = {
-        ...shipment,
-        purchase_orders: (shipment.purchase_orders ?? []).map((po) => ({
-          ...po,
-          items: (po.items ?? []).map((item) => ({
-            ...item,
-            qty_previously_received: receivedByLine.get(item.po_line_id) ?? 0,
-          })),
+    eligible.push({
+      ...shipment,
+      purchase_orders: (shipment.purchase_orders ?? []).map((po) => ({
+        ...po,
+        items: (po.items ?? []).map((item) => ({
+          ...item,
+          qty_previously_received: receivedByLine.get(item.po_line_id) ?? 0,
         })),
-      };
-      eligible.push(enriched);
-    }
+      })),
+    });
   }
 
+  eligible.sort((a, b) =>
+    a.expected_delivery_date.localeCompare(b.expected_delivery_date),
+  );
   return eligible;
 }

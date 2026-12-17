@@ -30,7 +30,6 @@ import { PoHoverLink } from "@/components/procurement/po-hover-link";
 import { ShipmentHoverLink } from "@/components/procurement/shipment-hover-link";
 import { StatusUpdateNotesLink } from "@/components/status-updates/status-update-notes-link";
 import { useStatusUpdateCounts } from "@/lib/hooks/use-status-update-counts";
-import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { formatDisplayDate } from "@/lib/shipments/shipment-dates";
 import {
   DEFAULT_TRANSIT_DAYS,
@@ -53,8 +52,10 @@ import {
 } from "@/components/shipments/short-ship-wizard";
 import {
   groupShipmentsByPrimaryGood,
+  skuMetaForShipmentGrouping,
   type ShipmentGroupEntry,
 } from "@/lib/shipments/shipment-primary-groups";
+import { shipmentMatchesSearch } from "@/lib/shipments/shipment-search";
 import { formatNumber, cn } from "@/lib/utils";
 import { canAddShipmentToPurchaseOrder } from "@/lib/procurement/po-shipment-eligibility";
 import { summarizeSkuLabels } from "@/lib/procurement/sku-labels";
@@ -66,7 +67,6 @@ import type {
   ShipmentDocumentType,
   ShipmentLineAllocation,
 } from "@/types/database";
-import type { PoSkuOption } from "@/components/procurement/edit-po-dialog";
 
 const TYPE_ICONS = {
   sea: Ship,
@@ -161,14 +161,12 @@ function ShipmentsInner() {
   const returnTo = searchParams.get("returnTo");
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [openPos, setOpenPos] = useState<PurchaseOrder[]>([]);
-  const [skus, setSkus] = useState<PoSkuOption[]>([]);
   const [packagingLinks, setPackagingLinks] = useState<ProductPackagingLink[]>(
     [],
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const debouncedSearch = useDebouncedValue(search);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -192,13 +190,19 @@ function ShipmentsInner() {
   const [deliverySortDir, setDeliverySortDir] = useState<SortDir>("asc");
   const [activeTab, setActiveTab] = useState<ShipmentPageTab>("active");
 
+  const matchingShipments = useMemo(
+    () => shipments.filter((shipment) => shipmentMatchesSearch(shipment, search)),
+    [shipments, search],
+  );
   const activeShipments = useMemo(
-    () => shipments.filter((shipment) => !isShipmentClosed(shipment.status)),
-    [shipments],
+    () =>
+      matchingShipments.filter((shipment) => !isShipmentClosed(shipment.status)),
+    [matchingShipments],
   );
   const historicalShipments = useMemo(
-    () => shipments.filter((shipment) => isShipmentClosed(shipment.status)),
-    [shipments],
+    () =>
+      matchingShipments.filter((shipment) => isShipmentClosed(shipment.status)),
+    [matchingShipments],
   );
   const visibleShipments =
     activeTab === "historical" ? historicalShipments : activeShipments;
@@ -207,9 +211,7 @@ function ShipmentsInner() {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
-      const res = await fetch(`/api/shipments?${params.toString()}`);
+      const res = await fetch("/api/shipments");
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to load shipments");
       setShipments(data.shipments ?? []);
@@ -218,7 +220,7 @@ function ShipmentsInner() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch]);
+  }, []);
 
   useEffect(() => {
     loadShipments();
@@ -228,14 +230,9 @@ function ShipmentsInner() {
     let active = true;
     async function loadMeta() {
       try {
-        const [skuRes, linksRes] = await Promise.all([
-          fetch("/api/procurement/skus"),
-          fetch("/api/packaging/links"),
-        ]);
-        const skuData = await skuRes.json();
+        const linksRes = await fetch("/api/packaging/links");
         const linksData = linksRes.ok ? await linksRes.json() : { links: [] };
         if (!active) return;
-        setSkus(skuData.skus ?? []);
         setPackagingLinks(linksData.links ?? []);
       } catch {
         // metadata is optional for browsing
@@ -308,14 +305,7 @@ function ShipmentsInner() {
   const groupedBySku = useMemo(() => {
     const groups = groupShipmentsByPrimaryGood(
       visibleShipments,
-      skus.map((sku) => ({
-        id: sku.id,
-        sku_code: sku.sku_code,
-        name: sku.name,
-        is_packaging: sku.is_packaging ?? false,
-        is_extract: sku.is_extract ?? false,
-        is_bundle: sku.is_bundle ?? false,
-      })),
+      skuMetaForShipmentGrouping(visibleShipments, packagingLinks),
       packagingLinks,
     );
 
@@ -327,7 +317,7 @@ function ShipmentsInner() {
         ),
       }))
       .sort((a, b) => compareGroupsByExpectedDelivery(a, b, deliverySortDir));
-  }, [visibleShipments, skus, packagingLinks, deliverySortDir]);
+  }, [visibleShipments, packagingLinks, deliverySortDir]);
 
   const shipmentIds = useMemo(
     () => visibleShipments.map((shipment) => shipment.id),
@@ -568,6 +558,10 @@ function ShipmentsInner() {
           ) : shipments.length === 0 ? (
             <p className="py-8 text-center text-sm text-stone-500">
               No shipments yet. Create one to track a PO delivery.
+            </p>
+          ) : matchingShipments.length === 0 ? (
+            <p className="py-8 text-center text-sm text-stone-500">
+              No shipments match your search.
             </p>
           ) : visibleShipments.length === 0 ? (
             <p className="py-8 text-center text-sm text-stone-500">

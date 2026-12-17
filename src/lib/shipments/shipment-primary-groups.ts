@@ -136,6 +136,44 @@ function shipmentMatchesGroupPo(
   return false;
 }
 
+/** SKU rows the shipment list needs for grouping, taken from the shipments themselves. */
+export function skuMetaForShipmentGrouping(
+  shipments: Shipment[],
+  links: ProductPackagingLink[],
+): PrimaryGoodSkuMeta[] {
+  const meta = new Map<string, PrimaryGoodSkuMeta>();
+
+  for (const shipment of shipments) {
+    for (const po of shipment.purchase_orders ?? []) {
+      for (const item of po.items ?? []) {
+        if (!item.sku_id || meta.has(item.sku_id)) continue;
+        meta.set(item.sku_id, {
+          id: item.sku_id,
+          sku_code: item.sku_code,
+          name: item.sku_name,
+          is_packaging: item.is_packaging ?? false,
+          is_extract: item.is_extract ?? false,
+          is_bundle: item.is_bundle ?? false,
+        });
+      }
+    }
+  }
+
+  for (const link of links) {
+    if (!link.product_sku_id || meta.has(link.product_sku_id)) continue;
+    meta.set(link.product_sku_id, {
+      id: link.product_sku_id,
+      sku_code: link.product_sku_code,
+      name: link.product_name,
+      is_packaging: false,
+      is_extract: false,
+      is_bundle: false,
+    });
+  }
+
+  return [...meta.values()];
+}
+
 export function groupShipmentsByPrimaryGood(
   shipments: Shipment[],
   skus: PrimaryGoodSkuMeta[],
